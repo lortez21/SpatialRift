@@ -11,6 +11,12 @@ public class ARAutoDoor : MonoBehaviour
     [SerializeField] private float closeDistance = 3f;
 
     private bool isOpen;
+    private readonly System.Collections.Generic.HashSet<Object> transitRequests = new System.Collections.Generic.HashSet<Object>();
+    public void SetTransitRequest(Object owner, bool value)
+    {
+        if (!owner) return;
+        if (value) transitRequests.Add(owner); else transitRequests.Remove(owner);
+    }
 
     private static readonly int OpenTrigger =
         Animator.StringToHash("Action_1");
@@ -48,13 +54,15 @@ public class ARAutoDoor : MonoBehaviour
 
         float distance = Vector3.Distance(playerPosition, doorPosition);
 
-        if (!isOpen && distance <= openDistance)
+        transitRequests.RemoveWhere(owner => !owner);
+        bool transit = transitRequests.Count > 0;
+        if (!isOpen && (distance <= openDistance || transit))
         {
             doorAnimator.ResetTrigger(CloseTrigger);
             doorAnimator.SetTrigger(OpenTrigger);
             isOpen = true;
         }
-        else if (isOpen && distance >= closeDistance)
+        else if (isOpen && distance >= closeDistance && !transit)
         {
             doorAnimator.ResetTrigger(OpenTrigger);
             doorAnimator.SetTrigger(CloseTrigger);

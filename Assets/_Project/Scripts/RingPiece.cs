@@ -11,12 +11,20 @@ public class RingPiece : MonoBehaviour
     private int currentStep;
     private int stepsCount;
     private bool isRotating;
+    private bool interactionEnabled = true;
+    private RingPuzzleController controller;
 
-    public bool IsSolved => currentStep == 0;
+    public bool IsSolved => currentStep == 0 && !isRotating;
+    public bool IsRotating => isRotating;
+    public int CurrentStep => currentStep;
+    public int StepsCount => stepsCount;
+    public bool CanInteract => interactionEnabled && !isRotating && isActiveAndEnabled && (!controller || controller.InteractionEnabled);
+    public void SetInteractionEnabled(bool value) => interactionEnabled = value;
     public event Action<RingPiece> Rotated;
 
     private void Awake()
     {
+        controller = GetComponentInParent<RingPuzzleController>();
         // Текущее выровненное положение считается правильным
         solvedRotation = transform.localRotation;
         stepsCount = Mathf.RoundToInt(360f / stepAngle);
@@ -26,18 +34,22 @@ public class RingPiece : MonoBehaviour
     {
         Scramble();
     }
-     public void RotateOneStep(int direction)
-    {
-        if (isRotating)
-            return;
+    public void RotateOneStep(int direction) => TryRotateOneStep(direction);
 
-        currentStep += direction;
+    public bool TryRotateOneStep(int direction)
+    {
+        if (!CanInteract || direction == 0)
+            return false;
+
+        currentStep += direction > 0 ? 1 : -1;
         currentStep = (currentStep % stepsCount + stepsCount) % stepsCount;
 
         Quaternion targetRotation =
             solvedRotation * Quaternion.Euler(0f, currentStep * stepAngle, 0f);
 
+        isRotating = true;
         StartCoroutine(RotateSmoothly(targetRotation));
+        return true;
     }
 
     private void Scramble()
@@ -65,7 +77,7 @@ public class RingPiece : MonoBehaviour
             transform.localRotation = Quaternion.Slerp(
                 startRotation,
                 targetRotation,
-                elapsed / duration
+                Mathf.SmoothStep(0f, 1f, elapsed / Mathf.Max(0.02f, duration))
             );
 
             yield return null;
@@ -75,5 +87,13 @@ public class RingPiece : MonoBehaviour
         isRotating = false;
 
         Rotated?.Invoke(this);
+    }
+
+    private void OnDisable()
+    {
+        StopAllCoroutines();
+        if (isRotating)
+            transform.localRotation = solvedRotation * Quaternion.Euler(0f, currentStep * stepAngle, 0f);
+        isRotating = false;
     }
 }

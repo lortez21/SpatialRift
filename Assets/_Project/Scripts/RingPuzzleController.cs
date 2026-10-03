@@ -5,10 +5,34 @@ using UnityEngine.Rendering;
 
 public class RingPuzzleController : MonoBehaviour
 {
+    public enum CycleState { Rings, Scanning, Disintegrating, Hologram, Materializing, ShardAvailable }
+    CycleState state;
+    public CycleState State { get => state; private set { if(state==value)return;state=value;StateChanged?.Invoke(value); } }
+    public event System.Action<CycleState> StateChanged;
+    public event System.Action CalibrationRestored;
+    public event System.Action<UnityEngine.XR.Interaction.Toolkit.Interactors.XRBaseInputInteractor> LockedInteractionAttempted;
+    public bool IsCalibrationLocked => requiresCalibration && !CalibrationGranted && !puzzleSolved;
+    float lastLockedAttempt=-10;
+    public void NotifyLockedAttempt(UnityEngine.XR.Interaction.Toolkit.Interactors.XRBaseInputInteractor input=null)
+    {
+        if(!IsCalibrationLocked||Time.unscaledTime-lastLockedAttempt<.3f)return;
+        lastLockedAttempt=Time.unscaledTime;LockedInteractionAttempted?.Invoke(input);
+    }
+    public bool IsSolved => puzzleSolved;
+    public bool InteractionEnabled { get; private set; } = true;
+    public RingPiece[] Rings => rings;
+    public GameObject PhysicalShard => physicalShard;
+    public Animator TomographAnimator => tomographAnimator;
+    public int MaterializationCount { get; private set; }
+    [SerializeField] private bool requiresCalibration;
+    public bool CalibrationGranted { get; private set; }
+    private const float CrumbLifetimeReferenceDuration = 2.2f;
+
     [Header("Tomograph")]
     [SerializeField] private Animator tomographAnimator;
-    [SerializeField] private string scanStateName = "Tomograph_Scan";
-    [SerializeField] private float scanWaitTimeout = 10f;
+
+    [Header("Puzzle objects")]
+    [SerializeField] private GameObject energyCore;
 
     [Header("Crumb particles")]
     [SerializeField] private ParticleSystem crumbParticles;
@@ -27,6 +51,23 @@ public class RingPuzzleController : MonoBehaviour
     [SerializeField] private float disintegrationDuration = 2.2f;
     [SerializeField] private float finalScale = 0.9f;
 
+    [Header("Shard materialization")]
+    [SerializeField] private GameObject hologramShard;
+    [SerializeField] private GameObject physicalShard;
+
+    // Сюда назначается весь родительский VFX_ShardProjector.
+    [SerializeField] private GameObject projectorRoot;
+
+    // Сколько секунд показывается только голограмма с дымом.
+    [SerializeField] private float hologramPreviewDuration = 3f;
+
+    // Продолжительность появления физического осколка.
+    [SerializeField] private float shardRevealDuration = 1.5f;
+
+    // С какого момента голограмма начинает сжиматься.
+    [SerializeField, Range(0f, 1f)]
+    private float hologramShrinkStart = 0.75f;
+
     private RingPiece[] rings;
     private RingPuzzleInput puzzleInput;
 
@@ -39,8 +80,11 @@ public class RingPuzzleController : MonoBehaviour
 
     private CrumbSource[] crumbSources;
 
+    private Vector3[] ringStartScales;
+    private Vector3 hologramShardStartScale;
+
     private bool puzzleSolved;
-    private int scanStateHash;
+    private bool disintegrationStarted;
     private float crumbAccumulator;
 
     private class CrumbSource
@@ -51,16 +95,18 @@ public class RingPuzzleController : MonoBehaviour
 
     private void Awake()
     {
-        rings = GetComponentsInChildren<RingPiece>();
+        rings = GetComponentsInChildren<RingPiece>(true);
         puzzleInput = GetComponent<RingPuzzleInput>();
 
-        scanStateHash = Animator.StringToHash(scanStateName);
-
+        FindEnergyCoreIfNeeded();
+        CacheRingScales();
         CollectPuzzleRenderers();
         CollectPuzzleColliders();
         CollectFadeMaterials();
         CollectCrumbSources();
         ConfigureParticleSystem();
+        ConfigureInitialShardState();
+        SetInteractionEnabled(!requiresCalibration);
     }
 
     private void OnEnable()
@@ -81,6 +127,26 @@ public class RingPuzzleController : MonoBehaviour
             tomographAnimator.SetTrigger("Action_1");
     }
 
+    private void FindEnergyCoreIfNeeded()
+    {
+        if (energyCore != null)
+            return;
+
+        Transform foundEnergyCore =
+            transform.Find("EnergyCore");
+
+        if (foundEnergyCore != null)
+        {
+            energyCore = foundEnergyCore.gameObject;
+        }
+        else
+        {
+            Debug.LogWarning(
+                "EnergyCore не найден внутри RingPuzzleRoot."
+            );
+        }
+    }
+
     private void OnRingRotated(RingPiece rotatedRing)
     {
         if (puzzleSolved)
@@ -97,63 +163,70 @@ public class RingPuzzleController : MonoBehaviour
 
     private void CompletePuzzle()
     {
+        if (puzzleSolved) return;
         puzzleSolved = true;
+        State = CycleState.Scanning;
+        SetInteractionEnabled(false);
 
-        if (puzzleInput != null)
-            puzzleInput.enabled = false;
-
-        Debug.Log("Головоломка решена. Кольца отправляются на сканирование.");
+        Debug.Log(
+            "Головоломка решена. Кольца отправляются на сканирование."
+        );
 
         if (tomographAnimator != null)
             tomographAnimator.SetTrigger("Action_2");
-
-        StartCoroutine(WaitForScanAndDisintegrate());
     }
 
-    private IEnumerator WaitForScanAndDisintegrate()
+    public void SetInteractionEnabled(bool value)
     {
-        if (tomographAnimator != null)
+        InteractionEnabled = value && !puzzleSolved && (!requiresCalibration || CalibrationGranted);
+        if (puzzleInput) puzzleInput.enabled = InteractionEnabled;
+        foreach (var ring in rings)
         {
-            float waitedTime = 0f;
+            ring.SetInteractionEnabled(InteractionEnabled);
+            var xr = ring.GetComponent<RingXRInput>();
+            if (xr) xr.SetInteractionEnabled(InteractionEnabled);
+        }
+    }
 
-            // Ждём, пока Animator действительно войдёт в Tomograph_Scan.
-            while (!IsScanStateActive() && waitedTime < scanWaitTimeout)
-            {
-                waitedTime += Time.deltaTime;
-                yield return null;
-            }
+    public void GrantCalibration()
+    {
+        if (CalibrationGranted) return;
+        CalibrationGranted = true;
+        SetInteractionEnabled(true);
+        CalibrationRestored?.Invoke();
+    }
 
-            if (IsScanStateActive())
+#if UNITY_EDITOR
+    public IEnumerator EditorSolveRings()
+    {
+        if (puzzleSolved || !InteractionEnabled) yield break;
+        foreach (var ring in rings)
+        {
+            while (ring.IsRotating) yield return null;
+            while (!ring.IsSolved)
             {
-                // Ждём полного завершения сканирования и перехода
-                // в следующее состояние Animator.
-                while (IsScanStateActive() ||
-                       tomographAnimator.IsInTransition(0))
-                {
-                    yield return null;
-                }
-            }
-            else
-            {
-                Debug.LogWarning(
-                    "Состояние Tomograph_Scan не было найдено. " +
-                    "Распад запускается после тайм-аута."
-                );
+                if (!InteractionEnabled) yield break;
+                var xr = ring.GetComponent<RingXRInput>();
+                if (xr) xr.EditorTriggerPress(); else ring.TryRotateOneStep(1);
+                do { yield return null; } while (ring.IsRotating);
             }
         }
-
-        yield return StartCoroutine(DisintegratePuzzle());
     }
+#endif
 
-    private bool IsScanStateActive()
+    public void BeginDisintegrationFromAnimationEvent()
     {
-        if (tomographAnimator == null)
-            return false;
+        if (!puzzleSolved || disintegrationStarted)
+            return;
 
-        AnimatorStateInfo state =
-            tomographAnimator.GetCurrentAnimatorStateInfo(0);
+        disintegrationStarted = true;
+        State = CycleState.Disintegrating;
 
-        return state.shortNameHash == scanStateHash;
+        Debug.Log(
+            "Получено событие: доска полностью внутри томографа."
+        );
+
+        StartCoroutine(DisintegratePuzzle());
     }
 
     private IEnumerator DisintegratePuzzle()
@@ -163,7 +236,6 @@ public class RingPuzzleController : MonoBehaviour
         foreach (Collider puzzleCollider in puzzleColliders)
             puzzleCollider.enabled = false;
 
-        // Прозрачность включается только после окончания сканирования.
         foreach (Material material in fadeMaterials)
             PrepareMaterialForTransparency(material);
 
@@ -176,9 +248,6 @@ public class RingPuzzleController : MonoBehaviour
 
             crumbParticles.Play();
         }
-
-        Vector3 startScale = transform.localScale;
-        Vector3 endScale = startScale * finalScale;
 
         float elapsed = 0f;
         crumbAccumulator = 0f;
@@ -194,26 +263,195 @@ public class RingPuzzleController : MonoBehaviour
 
             float smoothT = t * t * (3f - 2f * t);
 
-            // Небольшое сжатие создаёт ощущение разрушения,
-            // но кольца не исчезают в одну точку.
-            transform.localScale = Vector3.Lerp(
-                startScale,
-                endScale,
-                smoothT
-            );
-
+            ScaleRings(smoothT);
             FadePuzzleMaterials(smoothT);
             EmitCrumbs(deltaTime);
 
             yield return null;
         }
 
-        transform.localScale = endScale;
+        ScaleRings(1f);
 
         foreach (Renderer puzzleRenderer in puzzleRenderers)
             puzzleRenderer.enabled = false;
 
         Debug.Log("Кольца полностью распались на крошки.");
+
+        yield return MaterializePhysicalShard();
+    }
+
+    private void CacheRingScales()
+    {
+        ringStartScales = new Vector3[rings.Length];
+
+        for (int i = 0; i < rings.Length; i++)
+            ringStartScales[i] = rings[i].transform.localScale;
+    }
+
+    private void ConfigureInitialShardState()
+    {
+        ShardVisualGeometry.MatchHologram(hologramShard, physicalShard);
+        if (hologramShard != null)
+        {
+            hologramShardStartScale =
+                hologramShard.transform.localScale;
+
+            hologramShard.SetActive(false);
+        }
+
+        if (physicalShard != null)
+        {
+            physicalShard.SetActive(false);
+        }
+
+        // Скрываем сразу луч, дым, свет и подставку.
+        if (projectorRoot != null)
+            projectorRoot.SetActive(false);
+    }
+
+    private void ScaleRings(float progress)
+    {
+        for (int i = 0; i < rings.Length; i++)
+        {
+            Vector3 startScale = ringStartScales[i];
+            Vector3 endScale = startScale * finalScale;
+
+            rings[i].transform.localScale = Vector3.Lerp(
+                startScale,
+                endScale,
+                progress
+            );
+        }
+    }
+
+    private IEnumerator MaterializePhysicalShard()
+    {
+        if (physicalShard == null)
+        {
+            Debug.LogWarning(
+                "Физический осколок не назначен в RingPuzzleController."
+            );
+
+            yield break;
+        }
+
+        // Включаем голографический осколок.
+        State = CycleState.Hologram;
+        // Re-read the physical source before each presentation; future mesh-size edits cannot diverge.
+        ShardVisualGeometry.MatchHologram(hologramShard, physicalShard);
+        if (hologramShard != null)
+        {
+            hologramShard.transform.localScale =
+                hologramShardStartScale;
+
+            hologramShard.SetActive(true);
+        }
+
+        // Включаем подставку, луч, дым и освещение.
+        if (projectorRoot != null)
+            projectorRoot.SetActive(true);
+
+        // Даём игроку рассмотреть голограмму.
+        if (hologramPreviewDuration > 0f)
+        {
+            yield return new WaitForSeconds(
+                hologramPreviewDuration
+            );
+        }
+
+        // Начинаем появление физического осколка.
+        State = CycleState.Materializing;
+        MaterializationCount++;
+        var shardSequence = physicalShard.GetComponent<BlueShardGrabSequence>();
+        shardSequence?.SetAvailable(false);
+        var physicalReveal = new ShardVisualGeometry.Reveal(physicalShard);
+        var hologramReveal = hologramShard ? new ShardVisualGeometry.Reveal(hologramShard) : null;
+        physicalReveal.Set(0);
+        physicalShard.SetActive(true);
+        shardSequence?.SetAvailable(false);
+        var materializingIdle = physicalShard.GetComponent<BlueShardIdleEffect>();
+        materializingIdle?.PauseMovement();
+
+        float duration = Mathf.Max(
+            0.01f,
+            shardRevealDuration
+        );
+
+        float elapsed = 0f;
+
+        while (elapsed < duration)
+        {
+            elapsed += Time.deltaTime;
+
+            float t = Mathf.Clamp01(
+                elapsed / duration
+            );
+
+            // Grow at the matched visual centre, not the old root below the crystal; no overshoot.
+            physicalReveal.Set(Mathf.SmoothStep(0, 1, t));
+
+            // В конце материализации голограмма сжимается.
+            if (
+                hologramShard != null &&
+                t >= hologramShrinkStart
+            )
+            {
+                float shrinkProgress = Mathf.InverseLerp(
+                    hologramShrinkStart,
+                    1f,
+                    t
+                );
+
+                shrinkProgress = Mathf.SmoothStep(
+                    0f,
+                    1f,
+                    shrinkProgress
+                );
+
+                hologramReveal?.Set(1 - shrinkProgress);
+            }
+
+            yield return null;
+        }
+
+        physicalReveal.Set(1);
+
+        if (hologramShard != null)
+        {
+            hologramShard.SetActive(false);
+            hologramReveal?.Set(1);
+
+            hologramShard.transform.localScale =
+                hologramShardStartScale;
+        }
+
+        // Убираем весь голографический проектор.
+        if (projectorRoot != null)
+            projectorRoot.SetActive(false);
+
+        // Убираем голубой EnergyCore под осколком.
+        if (energyCore != null)
+            energyCore.SetActive(false);
+
+        materializingIdle?.ResumeMovementFromCurrentPosition();
+        shardSequence?.SetAvailable(true);
+        State = CycleState.ShardAvailable;
+
+        Debug.Log(
+            "Голограмма материализовалась в физический осколок."
+        );
+    }
+
+    private float EaseOutBack(float t)
+    {
+        const float overshoot = 1.70158f;
+        const float shiftedOvershoot = overshoot + 1f;
+
+        float shiftedT = t - 1f;
+
+        return 1f +
+            shiftedOvershoot * shiftedT * shiftedT * shiftedT +
+            overshoot * shiftedT * shiftedT;
     }
 
     private void EmitCrumbs(float deltaTime)
@@ -244,8 +482,6 @@ public class RingPuzzleController : MonoBehaviour
         Vector3 worldPosition =
             source.sourceTransform.TransformPoint(localVertex);
 
-        // Добавляем небольшое случайное смещение,
-        // чтобы частицы не появлялись строго в одних точках.
         worldPosition += Random.insideUnitSphere * 0.006f;
 
         Vector3 outwardDirection =
@@ -277,17 +513,22 @@ public class RingPuzzleController : MonoBehaviour
         emitParameters.position = worldPosition;
         emitParameters.velocity = velocity;
 
+        float lifetimeScale = Mathf.Max(
+            0.1f,
+            disintegrationDuration /
+            CrumbLifetimeReferenceDuration
+        );
+
         emitParameters.startLifetime = Random.Range(
             minimumCrumbLifetime,
             maximumCrumbLifetime
-        );
+        ) * lifetimeScale;
 
         emitParameters.startSize = Random.Range(
             minimumCrumbSize,
             maximumCrumbSize
         );
 
-        // Белый цвет сохраняет настоящий цвет материала M_RingCrumbs.
         emitParameters.startColor = Color.white;
 
         emitParameters.rotation =
@@ -301,8 +542,6 @@ public class RingPuzzleController : MonoBehaviour
 
     private void FadePuzzleMaterials(float progress)
     {
-        // Первые 15% времени кольца остаются видимыми,
-        // но от них уже начинают отлетать частицы.
         float fadeProgress = Mathf.InverseLerp(
             0.15f,
             1f,
@@ -323,7 +562,10 @@ public class RingPuzzleController : MonoBehaviour
                     fadeProgress
                 );
 
-                material.SetColor("_BaseColor", baseColor);
+                material.SetColor(
+                    "_BaseColor",
+                    baseColor
+                );
             }
 
             if (material.HasProperty("_EmissionColor"))
@@ -344,28 +586,43 @@ public class RingPuzzleController : MonoBehaviour
 
     private void CollectPuzzleRenderers()
     {
-        Renderer[] allRenderers =
-            GetComponentsInChildren<Renderer>(true);
+        HashSet<Renderer> renderers =
+            new HashSet<Renderer>();
 
-        List<Renderer> renderers =
-            new List<Renderer>();
-
-        foreach (Renderer currentRenderer in allRenderers)
+        foreach (RingPiece ring in rings)
         {
-            // Renderer частиц нельзя выключать вместе с кольцами.
-            if (currentRenderer is ParticleSystemRenderer)
-                continue;
+            Renderer[] ringRenderers =
+                ring.GetComponentsInChildren<Renderer>(true);
 
-            renderers.Add(currentRenderer);
+            foreach (Renderer currentRenderer in ringRenderers)
+            {
+                if (currentRenderer is ParticleSystemRenderer)
+                    continue;
+
+                renderers.Add(currentRenderer);
+            }
         }
 
-        puzzleRenderers = renderers.ToArray();
+        puzzleRenderers = new Renderer[renderers.Count];
+        renderers.CopyTo(puzzleRenderers);
     }
 
     private void CollectPuzzleColliders()
     {
-        puzzleColliders =
-            GetComponentsInChildren<Collider>(true);
+        HashSet<Collider> colliders =
+            new HashSet<Collider>();
+
+        foreach (RingPiece ring in rings)
+        {
+            Collider[] ringColliders =
+                ring.GetComponentsInChildren<Collider>(true);
+
+            foreach (Collider ringCollider in ringColliders)
+                colliders.Add(ringCollider);
+        }
+
+        puzzleColliders = new Collider[colliders.Count];
+        colliders.CopyTo(puzzleColliders);
     }
 
     private void CollectFadeMaterials()
@@ -407,11 +664,20 @@ public class RingPuzzleController : MonoBehaviour
 
     private void CollectCrumbSources()
     {
-        MeshFilter[] meshFilters =
-            GetComponentsInChildren<MeshFilter>(true);
-
         List<CrumbSource> sources =
             new List<CrumbSource>();
+
+        HashSet<MeshFilter> meshFilters =
+            new HashSet<MeshFilter>();
+
+        foreach (RingPiece ring in rings)
+        {
+            MeshFilter[] ringMeshFilters =
+                ring.GetComponentsInChildren<MeshFilter>(true);
+
+            foreach (MeshFilter meshFilter in ringMeshFilters)
+                meshFilters.Add(meshFilter);
+        }
 
         foreach (MeshFilter meshFilter in meshFilters)
         {
@@ -450,16 +716,16 @@ public class RingPuzzleController : MonoBehaviour
 
         main.loop = false;
         main.playOnAwake = false;
+
         main.simulationSpace =
             ParticleSystemSimulationSpace.World;
 
         main.startSpeed = 0f;
-        main.maxParticles = 500;
+        main.maxParticles = 160;
 
         ParticleSystem.EmissionModule emission =
             crumbParticles.emission;
 
-        // Частицы создаются кодом из поверхности колец.
         emission.enabled = false;
 
         ParticleSystem.ShapeModule shape =
@@ -503,7 +769,10 @@ public class RingPuzzleController : MonoBehaviour
         );
 
         sizeOverLifetime.size =
-            new ParticleSystem.MinMaxCurve(1f, sizeCurve);
+            new ParticleSystem.MinMaxCurve(
+                1f,
+                sizeCurve
+            );
 
         crumbParticles.Stop(
             true,
@@ -511,13 +780,19 @@ public class RingPuzzleController : MonoBehaviour
         );
     }
 
-    private void PrepareMaterialForTransparency(Material material)
+    private void PrepareMaterialForTransparency(
+        Material material
+    )
     {
         if (!material.HasProperty("_Surface"))
             return;
 
         material.SetFloat("_Surface", 1f);
-        material.SetOverrideTag("RenderType", "Transparent");
+
+        material.SetOverrideTag(
+            "RenderType",
+            "Transparent"
+        );
 
         material.SetInt(
             "_SrcBlend",
@@ -529,9 +804,7 @@ public class RingPuzzleController : MonoBehaviour
             (int)BlendMode.OneMinusSrcAlpha
         );
 
-        // Включённая запись глубины уменьшает мерцание
-        // пересекающихся прозрачных колец.
-        material.SetInt("_ZWrite", 1);
+        material.SetInt("_ZWrite", 0);
 
         material.DisableKeyword(
             "_SURFACE_TYPE_OPAQUE"
@@ -543,5 +816,11 @@ public class RingPuzzleController : MonoBehaviour
 
         material.renderQueue =
             (int)RenderQueue.Transparent;
+    }
+
+    private void OnDestroy()
+    {
+        if (fadeMaterials == null) return;
+        foreach (var material in fadeMaterials) if (material) Destroy(material);
     }
 }

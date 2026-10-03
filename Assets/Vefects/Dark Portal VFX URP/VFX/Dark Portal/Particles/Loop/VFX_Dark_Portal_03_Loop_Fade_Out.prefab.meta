@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: daec5ee4a43ab0e4486cc257329bcecc
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 303482
+  packageName: Dark Portal VFX - URP
+  packageVersion: 1.0.0
+  assetPath: Assets/Vefects/Dark Portal VFX URP/VFX/Dark Portal/Particles/Loop/VFX_Dark_Portal_03_Loop_Fade_Out.prefab
+  uploadId: 714525

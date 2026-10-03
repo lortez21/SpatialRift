@@ -17,6 +17,7 @@ public class RingPuzzleInput : MonoBehaviour
 
     private void Update()
     {
+#if UNITY_EDITOR
         if (Touchscreen.current != null)
         {
             var touch = Touchscreen.current.primaryTouch;
@@ -42,6 +43,7 @@ public class RingPuzzleInput : MonoBehaviour
             if (Mouse.current.leftButton.wasReleasedThisFrame)
                 EndPointer(Mouse.current.position.ReadValue());
         }
+#endif
     }
 
     private void BeginPointer(Vector2 screenPosition)
@@ -53,7 +55,8 @@ public class RingPuzzleInput : MonoBehaviour
             return;
 
         Ray ray = playerCamera.ScreenPointToRay(screenPosition);
-        RaycastHit[] hits = Physics.RaycastAll(ray, 100f);
+        RaycastHit[] hits = Physics.RaycastAll(ray, 30f, ~0, QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
 
         foreach (RaycastHit hit in hits)
         {
@@ -62,12 +65,15 @@ public class RingPuzzleInput : MonoBehaviour
             if (ring == null)
                 ring = hit.collider.GetComponentInParent<RingPiece>();
 
-            if (ring != null)
+            if (ring != null && ring.CanInteract)
             {
+                var xr = ring.GetComponent<RingXRInput>();
+                if (xr && xr.IsXRHovered) return;
                 selectedRing = ring;
-                Debug.Log("Выбрано кольцо: " + ring.name);
                 break;
             }
+            // An opaque collider blocks the pointer, just as it blocks an XR ray.
+            break;
         }
     }
 
@@ -84,7 +90,10 @@ public class RingPuzzleInput : MonoBehaviour
         else
             direction = horizontalMovement > 0f ? 1 : -1;
 
-        selectedRing.RotateOneStep(direction);
+        var xr = selectedRing.GetComponent<RingXRInput>();
+        if (!xr || !xr.IsXRHovered) selectedRing.TryRotateOneStep(direction);
         selectedRing = null;
     }
+
+    private void OnDisable() => selectedRing = null;
 }

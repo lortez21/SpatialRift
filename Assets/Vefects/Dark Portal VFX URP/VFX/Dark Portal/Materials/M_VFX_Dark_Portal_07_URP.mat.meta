@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 85b1fdea3995d824385eb4769af07630
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 303482
+  packageName: Dark Portal VFX - URP
+  packageVersion: 1.0.0
+  assetPath: Assets/Vefects/Dark Portal VFX URP/VFX/Dark Portal/Materials/M_VFX_Dark_Portal_07_URP.mat
+  uploadId: 714525
