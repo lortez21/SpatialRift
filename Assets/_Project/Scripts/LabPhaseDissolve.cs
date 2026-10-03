@@ -28,6 +28,13 @@ public sealed class LabPhaseDissolve : MonoBehaviour
         get { int count=0; if(colliders!=null)foreach(var c in colliders)if(c&&c.enabled&&c.gameObject.activeInHierarchy)count++;return count; }
     }
 
+    /// <summary>Phase tint for the next transition (edge colour + particle material). Blue values are the serialized defaults.</summary>
+    public void SetPhaseStyle(Color color,Material particles)
+    {
+        phaseColor=color;
+        if(particles)particleMaterial=particles;
+        if(this.particles)this.particles.GetComponent<ParticleSystemRenderer>().sharedMaterial=particleMaterial;
+    }
     public void Capture(Vector3 origin)
     {
         if(captured) return;

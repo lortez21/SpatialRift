@@ -192,13 +192,13 @@ public static class PhaseRoomPlacement
         }
         return found;
     }
-    static bool InwardNormal(MRUKRoom room, MRUKAnchor wall, Vector3 surface, out Vector3 inward)
+    public static bool InwardNormal(MRUKRoom room, MRUKAnchor wall, Vector3 surface, out Vector3 inward)
     {
         inward = Horizontal(wall.transform.forward);
         if (room.IsPositionInRoom(surface + inward * .12f, false)) return true;
         inward = -inward; return room.IsPositionInRoom(surface + inward * .12f, false);
     }
-    static bool WithinPlane(MRUKAnchor anchor, Vector2 p, float margin)
+    public static bool WithinPlane(MRUKAnchor anchor, Vector2 p, float margin)
     {
         if (!anchor.PlaneRect.HasValue) return false;
         var rect = anchor.PlaneRect.Value;
@@ -231,7 +231,7 @@ public static class PhaseRoomPlacement
         }
         return true;
     }
-    static bool Visible(MRUKRoom room, Vector3 eye, Vector3 point)
+    public static bool Visible(MRUKRoom room, Vector3 eye, Vector3 point)
     {
         var ray = point - eye; float distance = ray.magnitude;
         return distance > .35f && !room.Raycast(new Ray(eye, ray / distance), Mathf.Max(0, distance - .035f), out _);
@@ -257,7 +257,7 @@ public static class PhaseRoomPlacement
         }
         return true;
     }
-    static bool FreeClear(MRUKRoom room, Vector3 eye, Vector3 point, float radius)
+    public static bool FreeClear(MRUKRoom room, Vector3 eye, Vector3 point, float radius)
     {
         if (!HasApertureClearance(room, point, radius) || room.IsPositionInSceneVolume(point, radius)) return false;
         foreach (var direction in Samples)

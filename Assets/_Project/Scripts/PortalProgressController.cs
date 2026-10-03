@@ -1,7 +1,7 @@
 using System.Collections;
 using UnityEngine;
 
-public class PortalProgressController : MonoBehaviour
+public partial class PortalProgressController : MonoBehaviour
 {
     public enum ShardId { Blue, Purple, Red }
     [Header("Progress (future shards stay disabled until implemented)")]
@@ -89,6 +89,7 @@ public class PortalProgressController : MonoBehaviour
     private void Awake()
     {
         registeredMask = 0;
+        armedMask = 0;
         IsActive = false;
         if (activePortal) activePortal.SetActive(false);
         if (inactivePortal) inactivePortal.SetActive(true);
@@ -185,12 +186,15 @@ public class PortalProgressController : MonoBehaviour
         if (index < 0 || index > 2 || !isActiveAndEnabled) return false;
         int bit = 1 << index;
         if ((supportedShardMask & bit) == 0 || (registeredMask & bit) != 0) return false;
+        // Later colours need their own completed arrival and the previous colour (blue → purple → red).
+        if (id != ShardId.Blue && !LaterShardAllowed(bit)) return false;
         registeredMask |= bit;
         if (id == ShardId.Blue)
         {
             blueShardRegistered = true;
             reaction = StartCoroutine(PlayBlueShardReaction());
         }
+        else PlayLaterShardReaction(id);
         ProgressChanged?.Invoke(Count);
         return true;
     }

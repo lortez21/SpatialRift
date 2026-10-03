@@ -96,7 +96,7 @@ public sealed class MRGuidancePanel : MonoBehaviour
     void Sync()
     {
         if(!root)return;
-        shouldShow=reality.Layer==RealityShiftController.RealityLayer.Reality&&network.Ready;
+        shouldShow=reality.Layer==RealityShiftController.RealityLayer.Reality&&network.Ready&&reality.ActivePhase==null;
         if(!shouldShow){if(reality.Layer==RealityShiftController.RealityLayer.Laboratory)State=PanelState.Hidden;return;}
         root.gameObject.SetActive(true);
         bool missing=reality.RoomUnavailable;

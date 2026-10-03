@@ -49,7 +49,7 @@ public sealed class MRRoomSetupPanel : MonoBehaviour
     {
         // No Canvas at all during normal loading/capture/ready flow. Only a bounded
         // recovery affordance after a failed/cancelled system request or unsafe layout.
-        bool show=reality.Layer==RealityShiftController.RealityLayer.Reality&&!reality.network.Ready&&reality.RoomUnavailable&&!reality.LoadingRoom;
+        bool show=reality.Layer==RealityShiftController.RealityLayer.Reality&&!reality.PhaseReady&&reality.RoomUnavailable&&!reality.LoadingRoom;
         if(!Root){if(!show)return;BuildFailureOnly();}
         if(show&&!visible)
         {

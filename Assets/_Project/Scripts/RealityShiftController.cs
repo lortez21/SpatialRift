@@ -74,6 +74,23 @@ public sealed class RealityShiftController : MonoBehaviour
 #endif
     Vector3 shiftPosition;
     Quaternion shiftRotation;
+    // Additional Reality tasks (cycle 2+). The blue calibration stays the built-in default
+    // phase; with no registered/active phase every code path below is the original one.
+    static readonly System.Collections.Generic.List<IRealityPhase> phases=new System.Collections.Generic.List<IRealityPhase>();
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetPhases()=>phases.Clear();
+    public static void RegisterPhase(IRealityPhase phase){if(phase!=null&&!phases.Contains(phase))phases.Add(phase);}
+    public static void UnregisterPhase(IRealityPhase phase){phases.Remove(phase);}
+    public static int RegisteredPhaseCount=>phases.Count;
+    public IRealityPhase ActivePhase { get; private set; }
+    public bool PhaseReady=>ActivePhase!=null?ActivePhase.Ready:network.Ready;
+    public const string NoPhaseSignal="Фазовый сигнал не обнаружен";
+    /// <summary>X was held but no shift happened (no task nearby / blocked). Presentation only.</summary>
+    public event Action<string> ShiftDenied;
+    public int DeniedCount { get; private set; }
+    public string LastDenial { get; private set; }
+    Color defaultPhaseColor;
+    Material defaultParticleMaterial;
 #if UNITY_EDITOR
     bool qaPrimaryEnabled,qaPrimary;
     public bool EditorMissingSurfaces;
@@ -92,6 +109,7 @@ public sealed class RealityShiftController : MonoBehaviour
         ringBlock=new MaterialPropertyBlock();
         network.CalibratedOnce+=OnCalibrated;
         if(arCamera)arCamera.enabled=false;
+        defaultPhaseColor=dissolve.phaseColor;defaultParticleMaterial=dissolve.particleMaterial;
     }
     void OnEnable()=>primary?.Enable();
     void OnDisable(){primary?.Disable();}
@@ -131,11 +149,22 @@ public sealed class RealityShiftController : MonoBehaviour
         if(IsTransitioning)return false;
         if(Layer==RealityLayer.Laboratory)
         {
-            if(Stage==CalibrationStage.NotRequested){Hint("Сначала найдите томограф и осмотрите кольца.",3);return false;}
-            if(Stage!=CalibrationStage.ShiftRequired){Hint("Калибровка уже восстановлена. Продолжайте работу с томографом.",3);return false;}
+            foreach(var phase in phases)if(phase!=null&&phase.ShiftBlocked){Deny("Фазовый сдвиг недоступен: процесс ещё не завершён.");return false;}
+            if(Stage!=CalibrationStage.ShiftRequired)
+            {
+                var eyePosition=eye.transform.position;
+                foreach(var phase in phases)if(phase!=null&&phase.IsAvailableAt(eyePosition)){ActivePhase=phase;StartCoroutine(Shift(true));return true;}
+            }
+            if(Stage==CalibrationStage.NotRequested){Hint("Сначала найдите томограф и осмотрите кольца.",3);Deny(NoPhaseSignal);return false;}
+            if(Stage!=CalibrationStage.ShiftRequired){Hint("Калибровка уже восстановлена. Продолжайте работу с томографом.",3);Deny(NoPhaseSignal);return false;}
             StartCoroutine(Shift(true));return true;
         }
         if(RoomUnavailable&&!LoadingRoom){PerformRoomAction();return false;}
+        if(ActivePhase!=null)
+        {
+            if(LoadingRoom||!ActivePhase.CanReturn){Deny(ActivePhase.ReturnBlockedReason);return false;}
+            StartCoroutine(Shift(false));return true;
+        }
         if(!network.Calibrated){Hint("Сначала восстановите две связи и стабилизируйте ядро.",3);return false;}
         StartCoroutine(Shift(false));return true;
     }
@@ -144,7 +173,8 @@ public sealed class RealityShiftController : MonoBehaviour
         Layer=toReality?RealityLayer.TransitionToReality:RealityLayer.TransitionToLaboratory;
         TransitionCount++;
         shiftPosition=origin.transform.position;shiftRotation=origin.transform.rotation;
-        puzzle.SetInteractionEnabled(false);
+        if(ActivePhase==null)puzzle.SetInteractionEnabled(false);
+        if(toReality&&ActivePhase!=null)dissolve.SetPhaseStyle(ActivePhase.PhaseColor,ActivePhase.PhaseParticleMaterial);
         if(toReality)
         {
             locomotionEnabled=locomotion.Select(p=>p.enabled).ToArray();foreach(var p in locomotion)p.enabled=false;
@@ -159,6 +189,7 @@ public sealed class RealityShiftController : MonoBehaviour
             if(arCamera.subsystem==null||!arCamera.subsystem.running)
             {
                 RestoreCameraAndLocomotion();Layer=RealityLayer.Laboratory;
+                if(ActivePhase!=null){var failed=ActivePhase;ActivePhase=null;RestorePhaseStyle();failed.EndReality(true);}
                 Hint("Passthrough недоступен. Проверьте запуск OpenXR и Meta Quest: Camera в сборке.",12);
                 Debug.LogWarning("[RealityShift] Passthrough camera subsystem did not start; laboratory kept visible.");
                 yield break;
@@ -166,7 +197,7 @@ public sealed class RealityShiftController : MonoBehaviour
 #endif
             dissolve.Capture(eye.transform.position);
         }
-        else{network.SetVisible(false);dissolve.PrepareVisuals();}
+        else{if(ActivePhase!=null)ActivePhase.SetVisible(false);else network.SetVisible(false);dissolve.PrepareVisuals();}
         float elapsed=0;
         while(elapsed<transitionSeconds)
         {
@@ -177,13 +208,20 @@ public sealed class RealityShiftController : MonoBehaviour
         if(OriginShiftError.sqrMagnitude>.000001f||OriginAngleError>.01f)Debug.LogError("[RealityShift] XR Origin changed during a transition.");
         if(toReality)
         {
-            dissolve.Hide();Layer=RealityLayer.Reality;Stage=CalibrationStage.Anchors;BeginRoomSearch();
+            dissolve.Hide();Layer=RealityLayer.Reality;
+            if(ActivePhase!=null){ActivePhase.BeginReality(eye.transform);BeginRoomSearch();}
+            else{Stage=CalibrationStage.Anchors;BeginRoomSearch();}
         }
         else
         {
             dissolve.Restore();RestoreCameraAndLocomotion();
             IsEditorPassthrough=false;Layer=RealityLayer.Laboratory;
-            if(cancelSetup)
+            if(ActivePhase!=null)
+            {
+                var phase=ActivePhase;ActivePhase=null;RestorePhaseStyle();
+                RoomUnavailable=false;RoomState=RoomFlow.Idle;phase.EndReality(cancelSetup);
+            }
+            else if(cancelSetup)
             {
                 Stage=CalibrationStage.ShiftRequired;RoomUnavailable=false;RoomState=RoomFlow.Idle;
                 Hint("Калибровка не выполнена. Удерживайте X, чтобы повторить фазовый сдвиг.",7);
@@ -204,6 +242,12 @@ public sealed class RealityShiftController : MonoBehaviour
     }
     void BeginRoomSearch()
     {
+        if(ActivePhase!=null)
+        {
+            if(LoadingRoom)return;
+            if(ActivePhase.Ready){ActivePhase.SetVisible(true);RoomFeedback(RoomFlow.Ready,"Фазовые следы восстановлены в комнате.");return;}
+            automaticSetupAttempted=false;RoomUnavailable=false;LoadingRoom=true;messageUntil=0;loadRoutine=StartCoroutine(LoadPhaseRoom());return;
+        }
         if(LoadingRoom||network.Ready)return;
         automaticSetupAttempted=false;
         RoomUnavailable=false;LoadingRoom=true;messageUntil=0;loadRoutine=StartCoroutine(LoadRoom());
@@ -215,13 +259,24 @@ public sealed class RealityShiftController : MonoBehaviour
     }
     public void CancelRoomSetup()
     {
-        if(Layer!=RealityLayer.Reality||LoadingRoom||network.Ready)return;
+        if(Layer!=RealityLayer.Reality||LoadingRoom||PhaseReady)return;
         StartCoroutine(Shift(false,true));
     }
     public void PerformRoomAction()
     {
-        if(Layer!=RealityLayer.Reality||LoadingRoom||network.Ready)return;
-        if(RoomState==RoomFlow.ChooseDirection)
+        if(Layer!=RealityLayer.Reality||LoadingRoom||PhaseReady)return;
+        if(RoomState==RoomFlow.ChooseDirection&&ActivePhase!=null)
+        {
+            bool placed;
+#if UNITY_EDITOR
+            placed=!EditorMissingSurfaces&&(EditorRoomOverride?ActivePhase.PlaceInDirection(EditorRoomOverride,eye.transform,eye.transform.forward):PlacePhaseEditorPreview());
+#else
+            placed=ActivePhase.PlaceInDirection(roomUtility.GetCurrentRoom(),eye.transform,eye.transform.forward);
+#endif
+            if(placed)PhaseSpawned();
+            else RoomFeedback(RoomFlow.ChooseDirection,"Недостаточно свободного места. Посмотрите в сторону свободной стены и повторите. Не подходите к мебели.",true);
+        }
+        else if(RoomState==RoomFlow.ChooseDirection)
         {
             Pose[] poses=null;
 #if UNITY_EDITOR
@@ -274,7 +329,7 @@ public sealed class RealityShiftController : MonoBehaviour
 #endif
         // A successful system return can also mean cancellation: always reload and validate.
         yield return new WaitForSecondsRealtime(.5f);
-        yield return LoadRoom();
+        yield return ActivePhase!=null?LoadPhaseRoom():LoadRoom();
     }
     IEnumerator MissingRoom(string reason)
     {
@@ -372,6 +427,76 @@ public sealed class RealityShiftController : MonoBehaviour
         network.EditorCreateRoomPreview(eye.transform);
 #endif
     }
+    void Deny(string reason){DeniedCount++;LastDenial=reason;ShiftDenied?.Invoke(reason);}
+    void RestorePhaseStyle()=>dissolve.SetPhaseStyle(defaultPhaseColor,defaultParticleMaterial);
+    void PhaseSpawned()
+    {
+        LoadingRoom=false;loadRoutine=null;messageUntil=0;
+        RoomFeedback(RoomFlow.Ready,"Комната готова. Найдите фазовые следы.");
+    }
+#if UNITY_EDITOR
+    bool PlacePhaseEditorPreview(){ActivePhase.PlaceEditorPreview(eye.transform);return ActivePhase.Ready;}
+#endif
+    /// <summary>Room acquisition for an additional phase. Reuses an already loaded MRUK room;
+    /// never spawns the blue network and never moves MRUK anchors or the XR Origin.</summary>
+    IEnumerator LoadPhaseRoom()
+    {
+        bool placed=false;
+        RoomFeedback(RoomFlow.Loading,"Загружаем разметку комнаты…");
+#if UNITY_EDITOR
+        yield return null;
+        if(EditorMissingSurfaces){yield return MissingRoom("Editor missing-room test");yield break;}
+        if(EditorRoomOverride)
+        {
+            if(!PhaseRoomPlacement.HasRoom(EditorRoomOverride,eye.transform)){yield return MissingRoom("Editor room is incomplete");yield break;}
+            placed=ActivePhase.PlaceInRoom(EditorRoomOverride,eye.transform);
+        }
+        else placed=PlacePhaseEditorPreview();
+#else
+        const string permission=OVRPermissionsRequester.ScenePermission;
+        if(!UnityEngine.Android.Permission.HasUserAuthorizedPermission(permission))
+        {
+            RoomFeedback(RoomFlow.Permission,"Разрешите доступ к пространственным данным в системном окне Quest.");
+            bool answered=false;
+            var callbacks=new UnityEngine.Android.PermissionCallbacks();
+            callbacks.PermissionGranted+=_=>answered=true;callbacks.PermissionDenied+=_=>answered=true;
+            UnityEngine.Android.Permission.RequestUserPermission(permission,callbacks);
+            float until=Time.realtimeSinceStartup+30;
+            while(!answered&&Time.realtimeSinceStartup<until)yield return null;
+        }
+        if(!UnityEngine.Android.Permission.HasUserAuthorizedPermission(permission))
+        {LoadingRoom=false;RoomFeedback(RoomFlow.Error,"Нет разрешения на пространственные данные. Разрешите его для приложения в настройках Quest и повторите загрузку.",true);yield break;}
+        if(!roomUtility){LoadingRoom=false;RoomFeedback(RoomFlow.Error,"Комната недоступна. Повторите загрузку.",true);yield break;}
+        roomUtility.gameObject.SetActive(true);
+        yield return null;
+        var room=roomUtility.GetCurrentRoom();
+        if(!PhaseRoomPlacement.HasRoom(room,eye.transform))
+        {
+            // No valid room in memory yet (or the player left it): load from device once.
+            RoomFeedback(RoomFlow.Loading,"Ищем сохранённую комнату. Осмотритесь, оставаясь в игровой зоне.");
+            float startupDeadline=Time.realtimeSinceStartup+10;
+            while(!OVRPlugin.initialized&&Time.realtimeSinceStartup<startupDeadline)yield return null;
+            if(!OVRPlugin.initialized){LoadingRoom=false;RoomFeedback(RoomFlow.Error,"Meta OpenXR ещё не готов. Подождите и повторите загрузку.",true);yield break;}
+            if(roomLoad==null)roomLoad=roomUtility.LoadSceneFromDevice(false);
+            var load=roomLoad;
+            float until=Time.realtimeSinceStartup+20;
+            while(!load.IsCompleted&&Time.realtimeSinceStartup<until)yield return null;
+            if(load.IsFaulted)Debug.LogWarning("[RealityShift] Room load failed: "+load.Exception?.GetBaseException().Message);
+            if(!load.IsCompleted){LoadingRoom=false;RoomFeedback(RoomFlow.Error,"Загрузка комнаты ещё не ответила. Подождите и повторите проверку.",true);yield break;}
+            roomLoad=null;
+            if(!load.IsCompletedSuccessfully||load.Result==MRUK.LoadDeviceResult.NoRoomsFound){yield return MissingRoom("Phase room: "+(load.IsCompletedSuccessfully?load.Result.ToString():"faulted"));yield break;}
+            if(load.Result!=MRUK.LoadDeviceResult.Success){LoadingRoom=false;RoomFeedback(RoomFlow.Error,"Комната не загружена: "+load.Result+". Проверьте освещение, доступ к пространству и повторите.",true);yield break;}
+            room=roomUtility.GetCurrentRoom();
+            if(!PhaseRoomPlacement.HasRoom(room,eye.transform)){yield return MissingRoom("No measured floor/walls in current room");yield break;}
+        }
+        else Debug.Log("[RealityRoom] Reusing the already loaded MRUK room for the phase task.");
+        placed=ActivePhase.PlaceInRoom(room,eye.transform);
+#endif
+        LoadingRoom=false;loadRoutine=null;
+        if(!this||Layer!=RealityLayer.Reality||ActivePhase==null)yield break;
+        if(!placed){RoomFeedback(RoomFlow.ChooseDirection,"Посмотрите на свободную стену. Нажмите «Разместить передо мной» или удерживайте X.",true);yield break;}
+        PhaseSpawned();
+    }
     void OnCalibrated(){Stage=CalibrationStage.Calibrated;Hint("Калибровка получена. Вернитесь в лабораторию.\nУдерживайте X.",60);}
     void Hint(string text,float seconds){transientMessage=text;messageUntil=Time.unscaledTime+seconds;}
     IEnumerator RingUnlockPulse()
@@ -387,7 +512,7 @@ public sealed class RealityShiftController : MonoBehaviour
     }
     void PublishPresentation()
     {
-        string text=Time.unscaledTime<messageUntil?transientMessage:Layer==RealityLayer.Reality?(LoadingRoom?"Поиск поверхностей комнаты…":network.Feedback):Stage==CalibrationStage.NotRequested?"Подойдите к томографу.":Stage==CalibrationStage.ShiftRequired?"Удерживайте X, чтобы выполнить фазовый сдвиг.":"";
+        string text=Time.unscaledTime<messageUntil?transientMessage:Layer==RealityLayer.Reality?(LoadingRoom?"Поиск поверхностей комнаты…":ActivePhase!=null?ActivePhase.Feedback:network.Feedback):Stage==CalibrationStage.NotRequested?"Подойдите к томографу.":Stage==CalibrationStage.ShiftRequired?"Удерживайте X, чтобы выполнить фазовый сдвиг.":"";
         if(IsTransitioning)text="Фазовый сдвиг…";
         Message=text;
         if(publishedLayer!=Layer||publishedStage!=Stage||publishedUnavailable!=RoomUnavailable||publishedLoading!=LoadingRoom||publishedMessage!=Message)
