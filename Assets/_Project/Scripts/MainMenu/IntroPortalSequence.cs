@@ -8,7 +8,7 @@ using UnityEngine.XR.Interaction.Toolkit.Inputs.Haptics;
 /// START → intro portal in MainMenu_MR (≈10.7 s), then Maingame_MR is activated under a fully black
 /// frame (LoadSceneMode.Single: the menu rig, canvas, props and VFX are destroyed with this scene, so
 /// two XR rigs never coexist). The portal is the purchased Vefects Portal 01 (project wrapper
-/// VFX_IntroPortal01 → Fade In / Loop / Fade Out), free-standing on the real floor ~1.2 m in front of the
+/// VFX_IntroPortal01 → Fade In / Loop / Fade Out), free-standing at gaze height ~1.3 m in front of the
 /// player where the menu was. The Main Camera is never moved; the XR Origin is not moved here at all.
 /// The timeline is evaluated from one clamped clock each frame (no per-frame allocations).
 /// </summary>
@@ -102,13 +102,15 @@ public sealed class IntroPortalSequence : MonoBehaviour
         StartCoroutine(Run());
     }
 
-    /// <summary>Free-standing portal: plane ~1.2 m ahead of the head along the placement direction, standing on the floor.</summary>
+    /// <summary>Free-standing portal: plane ahead of the head along the placement direction, centred on the gaze.</summary>
     void PlacePortal(Transform eye, float floorY)
     {
         var fwd = menu.PlacementForward.sqrMagnitude > .5f ? menu.PlacementForward : Vector3.ProjectOnPlane(eye.forward, Vector3.up).normalized;
         var head = eye.position;
         var p = head + fwd * portalDistance;
-        p.y = floorY + portal.visualHeight * .5f;
+        // This is a floating rift at the player's gaze, not a floor effect. Placing the mesh centre at
+        // half its height left the aperture below the hands (and cropped at the bottom of the view).
+        p.y = Mathf.Max(head.y, floorY + portal.visualHeight * .5f);
         portalRoot.SetPositionAndRotation(p, Quaternion.LookRotation(fwd, Vector3.up)); // +Z away from the player
         portalBase = p;
         PortalHeadDistance = Vector3.ProjectOnPlane(p - head, Vector3.up).magnitude;

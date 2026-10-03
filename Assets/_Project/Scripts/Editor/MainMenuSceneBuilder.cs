@@ -25,7 +25,7 @@ using UnityEngine.XR.Interaction.Toolkit.UI;
 ///    AudioMixer (Music + SFX, exposed MusicVolume / SFXVolume), own materials.
 /// 2) Build — creates MainMenu_MR.unity (copy of the existing rig, menu canvas, workspace props, systems), the
 ///    project wrapper VFX_IntroPortal01 around the purchased Vefects Dark Portal 01 (Fade In / Loop / Fade Out —
-///    nested, unmodified prefabs), the free-standing temporary intro portal in both scenes (never inside
+///    nested prefabs with close-range presentation overrides), the free-standing temporary intro portal in both scenes (never inside
 ///    PortalSystem), writes the Build scene order, saves. Arrival in Maingame_MR uses the EXISTING entrance start.
 /// Third-party assets are never modified: props are instanced copies stripped in the new scene only,
 /// materials are new assets under Assets/_Project/MainMenu.
@@ -46,7 +46,7 @@ public static class MainMenuSceneBuilder
     const string FontPath = "Assets/_Project/RealityMode/Fonts/Exo2MediumItalic_SDF.asset";
     const string PropSetPath = "Assets/_Project/RealityMode/Presentation/ScientistLorePropSet.prefab";
     const string CrystalPrefabPath = "Assets/_Project/Assets/SineVFX/TranslucentCrystals/Prefabs/Crystalsv01.prefab";
-    const string CrystalMaterialSource = "Assets/_Project/Puzzle2/Materials/M_Shard_Hologram_Purple.mat";
+    const string CrystalMaterialSource = "Assets/_Project/Puzzle2/Materials/M_Shard_Crystal_Purple.mat";
     const string HoloMaterialSource = "Assets/_Project/Assets/Holograms/Materials/Examples/Basic/Grid_Hologram_Empty.mat";
     const string ButtonPrefabPath = Root + "/Prefabs/UI_MenuButton.prefab";
     public const string IntroPortalPrefabPath = Root + "/Prefabs/VFX_IntroPortal01.prefab";
@@ -54,8 +54,8 @@ public static class MainMenuSceneBuilder
     const string VefectsFadeIn = VefectsDir + "VFX_Dark_Portal_01_Loop_Fade_In.prefab";
     const string VefectsLoop = VefectsDir + "VFX_Dark_Portal_01_Loop.prefab";
     const string VefectsFadeOut = VefectsDir + "VFX_Dark_Portal_01_Loop_Fade_Out.prefab";
-    /// <summary>Target visual height of the temporary intro portal (door-sized, standing on the floor).</summary>
-    const float IntroPortalHeight = 2.1f;
+    /// <summary>Mesh envelope height; the visible aperture floats in front of the tracked gaze.</summary>
+    const float IntroPortalHeight = 1.9f;
 
     static readonly Dictionary<string, Vector4> Borders = new Dictionary<string, Vector4>
     {   // L, B, R, T in pixels (transparent padding included)
@@ -160,7 +160,7 @@ public static class MainMenuSceneBuilder
         if (!src) { L("MISSING material source " + source); return; }
         var m = AssetDatabase.LoadAssetAtPath<Material>(path);
         if (!m) { m = new Material(src) { name = name }; AssetDatabase.CreateAsset(m, path); }
-        else m.CopyPropertiesFromMaterial(src);
+        else { m.shader = src.shader; m.CopyPropertiesFromMaterial(src); }
         if (tint.HasValue)
             for (int i = 0; i < m.shader.GetPropertyCount(); i++)
                 if (m.shader.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Color && m.shader.GetPropertyName(i).IndexOf("color", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -269,6 +269,7 @@ public static class MainMenuSceneBuilder
         var sfx = mixer ? mixer.FindMatchingGroups("SFX").FirstOrDefault() : null;
         if (!mixer || !music || !sfx) return "REFUSED: mixer missing — run ImportAssets";
         var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath);
+        CopyMaterial(CrystalMaterialSource, "M_MenuCrystalUnstable", null);
         var sp = SpriteNames.ToDictionary(n => n, n => AssetDatabase.LoadAssetAtPath<Sprite>(SpriteDir + "/" + n + ".png"));
         foreach (var kv in sp) if (!kv.Value) return "REFUSED: sprite missing " + kv.Key;
         var mats = new Dictionary<string, Material>();
@@ -342,21 +343,21 @@ public static class MainMenuSceneBuilder
         var raycaster = canvasGo.GetComponent<TrackedDeviceGraphicRaycaster>(); raycaster.ignoreReversedGraphics = true;
         var canvasGroup = canvasGo.GetComponent<CanvasGroup>();
 
-        // Layout in canvas units (1 unit = 1 mm). Origin = centre of the button column (placed ~0.1 m below the eyes).
-        // Panel 0.74 x 0.66 m (9-slice, borders keep their proportions), logo 0.68 m wide overlapping the panel
-        // top by 0.10 m (15 % of the panel height), buttons 0.52 m wide. Whole composition ≈ 0.74 x 0.92 m.
-        var panelSize = new Vector2(740, 660); var panelPos = new Vector2(0, 20);
-        var mainPanel = UIImage("Panel_MainMenu", crt, sp["Panel_MainMenu"], panelPos, panelSize, true).rectTransform;
+        // Native portrait artwork, with a shared header and a spacious navigation column.
+        // Do not flatten the supplied panel to fit a prescribed rectangle.
+        var panelSize = new Vector2(820, 820 * sp["Panel_MainMenu"].rect.height / sp["Panel_MainMenu"].rect.width);
+        var panelPos = new Vector2(0, -40);
+        var mainPanel = UIImage("Panel_MainMenu", crt, sp["Panel_MainMenu"], panelPos, panelSize, false).rectTransform;
         var mainGroup = mainPanel.gameObject.AddComponent<CanvasGroup>();
         // Logo belongs to the whole canvas (stays during SETTINGS), joined to the top edge of the panel.
         var logoRoot = new GameObject("LogoRoot", typeof(RectTransform), typeof(Canvas)).GetComponent<RectTransform>();
-        logoRoot.SetParent(crt, false); logoRoot.anchoredPosition = new Vector2(0, 431); logoRoot.sizeDelta = new Vector2(760, 420);
-        var backdrop = UIImage("Logo_Rift_Backdrop", logoRoot, sp["Logo_Rift_Backdrop"], new Vector2(0, -6), new Vector2(760, 760 * 887f / 1774f), false);
-        backdrop.color = new Color(1, 1, 1, .92f);
+        logoRoot.SetParent(crt, false); logoRoot.anchoredPosition = new Vector2(0, 335); logoRoot.sizeDelta = new Vector2(740, 390);
+        var backdrop = UIImage("Logo_Rift_Backdrop", logoRoot, sp["Logo_Rift_Backdrop"], new Vector2(0, -6), new Vector2(740, 740 * 887f / 1774f), false);
+        backdrop.color = new Color(1, 1, 1, .7f);
         var logoImg = UIImage("Logo_SpatialRift", logoRoot, sp["Logo_SpatialRift"], new Vector2(0, 4), new Vector2(680, 680 * 943f / 1717f), false);
-        var shardBlue = Shard("Shard_Blue", logoRoot, sp["Shard_Blue"], new Vector2(-352, 60), 104, 1343f / 908f, 12, new Color(.45f, .8f, 1f, .45f));
-        var shardPurple = Shard("Shard_Purple", logoRoot, sp["Shard_Purple"], new Vector2(262, 160), 84, 1259f / 1207f, -8, new Color(.75f, .5f, 1f, .45f));
-        var shardRed = Shard("Shard_Red", logoRoot, sp["Shard_Red"], new Vector2(356, -84), 92, 1289f / 1162f, 18, new Color(1f, .4f, .45f, .45f));
+        var shardBlue = Shard("Shard_Blue", logoRoot, sp["Shard_Blue"], new Vector2(-334, 48), 76, 1343f / 908f, 12, new Color(.45f, .8f, 1f, .3f));
+        var shardPurple = Shard("Shard_Purple", logoRoot, sp["Shard_Purple"], new Vector2(268, 132), 62, 1259f / 1207f, -8, new Color(.75f, .5f, 1f, .3f));
+        var shardRed = Shard("Shard_Red", logoRoot, sp["Shard_Red"], new Vector2(339, -65), 68, 1289f / 1162f, 18, new Color(1f, .4f, .45f, .3f));
         var logoAnim = logoRoot.gameObject.AddComponent<MenuLogoAnimator>();
         logoAnim.backdrop = backdrop;
         logoAnim.shards = new[]
@@ -365,21 +366,22 @@ public static class MainMenuSceneBuilder
             new MenuLogoAnimator.Shard { rect = shardPurple.rect, glow = shardPurple.glow, phase = 2.1f, floatAmplitude = 7, swayDegrees = 5 },
             new MenuLogoAnimator.Shard { rect = shardRed.rect, glow = shardRed.glow, phase = 4.2f, floatAmplitude = 8, swayDegrees = 4 },
         };
-        // Buttons (panel-local): equal width, 125 mm pitch, column centred on the canvas origin.
         var start = ButtonInstance(buttonPrefab, mainPanel, "Button_START", "START", new Vector2(0, 105), sp, true);
-        var settings = ButtonInstance(buttonPrefab, mainPanel, "Button_SETTINGS", "SETTINGS", new Vector2(0, -20), sp, false);
-        var exit = ButtonInstance(buttonPrefab, mainPanel, "Button_EXIT", "EXIT", new Vector2(0, -145), sp, false);
+        var settings = ButtonInstance(buttonPrefab, mainPanel, "Button_SETTINGS", "SETTINGS", new Vector2(0, -70), sp, false);
+        var exit = ButtonInstance(buttonPrefab, mainPanel, "Button_EXIT", "EXIT", new Vector2(0, -245), sp, false);
 
         // Panel_Settings: same place and visual volume as the main panel.
-        var setPanel = UIImage("Panel_Settings", crt, sp["Panel_Settings"], panelPos, panelSize, true).rectTransform;
+        var setPanel = UIImage("Panel_Settings", crt, sp["Panel_Settings"], panelPos, panelSize, false).rectTransform;
         var setGroup = setPanel.gameObject.AddComponent<CanvasGroup>();
-        var title = Text("Title_SETTINGS", setPanel, font, "SETTINGS", 50, new Vector2(0, 205), new Vector2(560, 80), TextAlignmentOptions.Center);
-        title.characterSpacing = 12;
-        var rowSfx = Row("Row_SoundEffects", setPanel, sp, font, "SOUND EFFECTS", new Vector2(0, 80), out var sfxSlider, out var sfxFill);
-        var rowMusic = Row("Row_Music", setPanel, sp, font, "MUSIC", new Vector2(0, -55), out var musicSlider, out var musicFill);
-        var back = ButtonInstance(buttonPrefab, setPanel, "Button_BACK", "BACK", new Vector2(0, -190), sp, false);
+        var title = Text("Title_SETTINGS", setPanel, font, "SETTINGS", 38, new Vector2(0, 165), new Vector2(560, 55), TextAlignmentOptions.Center);
+        title.characterSpacing = 8;
+        var rowSfx = Row("Row_SoundEffects", setPanel, sp, font, "SOUND EFFECTS", new Vector2(0, 15), out var sfxSlider, out var sfxFill);
+        var rowMusic = Row("Row_Music", setPanel, sp, font, "MUSIC", new Vector2(0, -170), out var musicSlider, out var musicFill);
+        var back = ButtonInstance(buttonPrefab, setPanel, "Button_BACK", "BACK", new Vector2(0, -360), sp, false);
         setPanel.gameObject.SetActive(false);
-        L($"canvas: panel {panelSize.x / 1000f:F2}x{panelSize.y / 1000f:F2} m, logo {0.68f:F2} m, buttons {0.52f:F2} m, composition ≈ 0.76 x 0.92 m");
+        // One shared header must render above BOTH panels, including while SETTINGS crossfades.
+        logoRoot.SetAsLastSibling();
+        L($"canvas: native portrait panel {panelSize.x / 1000f:F2}x{panelSize.y / 1000f:F2} m, logo 0.68 m, buttons 0.60 m");
 
         // ---- Workspace props (3D, not part of the canvas) ----
         var workspace = new GameObject("ScientistWorkspace").transform; workspace.SetParent(anchor, false);
@@ -402,7 +404,7 @@ public static class MainMenuSceneBuilder
         controller.sfxSlider = sfxSlider; controller.musicSlider = musicSlider; controller.sfxFill = sfxFill; controller.musicFill = musicFill;
         controller.logo = logoAnim; controller.workspace = workspace.gameObject; controller.mixer = mixer; controller.clickSource = clickSrc;
         controller.music = looper; controller.intro = intro;
-        intro.portalRoot = portalGo.transform; intro.portal = portal; intro.windParticles = wind; intro.ambientParticles = ambient; intro.portalDistance = 1.2f;
+        intro.portalRoot = portalGo.transform; intro.portal = portal; intro.windParticles = wind; intro.ambientParticles = ambient; intro.portalDistance = 1.3f;
         intro.props = props; intro.startButton = start.transform as RectTransform; intro.startButtonGlow = start.transform.Find("Glow").GetComponent<Image>();
         intro.portalAudio = pa; intro.portalAudio2 = pb; intro.voice = voice;
         intro.spawnClip = clip(SpawnPath); intro.suctionClip = clip(SuctionPath); intro.voiceClip = clip(VoicePath);
@@ -535,10 +537,10 @@ public static class MainMenuSceneBuilder
 
     static GameObject BuildButtonPrefab(Dictionary<string, Sprite> sp, TMP_FontAsset font)
     {
-        var size = new Vector2(520, 520 * 732f / 1860f); // 0.52 m wide, native aspect (visible bar ≈ 93 mm high)
+        var size = new Vector2(600, 600 * 732f / 1860f);
         var go = new GameObject("UI_MenuButton", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
         var rt = go.GetComponent<RectTransform>(); rt.sizeDelta = size;
-        var img = go.GetComponent<Image>(); img.sprite = sp["Button_Idle"]; img.type = Image.Type.Sliced; img.pixelsPerUnitMultiplier = 1860f / size.x; img.raycastTarget = true;
+        var img = go.GetComponent<Image>(); img.sprite = sp["Button_Idle"]; img.type = Image.Type.Simple; img.preserveAspect = true; img.raycastTarget = true;
         // Raycast only on the visible bar, not the transparent padding.
         img.raycastPadding = new Vector4(0, size.y * 210f / 732f, 0, size.y * 189f / 732f);
         var b = go.GetComponent<Button>(); b.transition = Selectable.Transition.SpriteSwap; b.targetGraphic = img;
@@ -546,10 +548,10 @@ public static class MainMenuSceneBuilder
         b.navigation = new Navigation { mode = Navigation.Mode.None };
         var glow = new GameObject("Glow", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
         var grt = glow.GetComponent<RectTransform>(); grt.SetParent(rt, false); grt.anchorMin = Vector2.zero; grt.anchorMax = Vector2.one; grt.sizeDelta = Vector2.zero;
-        var gi = glow.GetComponent<Image>(); gi.sprite = sp["Button_Hover"]; gi.type = Image.Type.Sliced; gi.pixelsPerUnitMultiplier = img.pixelsPerUnitMultiplier; gi.raycastTarget = false; gi.color = new Color(.75f, .95f, 1f, 0);
+        var gi = glow.GetComponent<Image>(); gi.sprite = sp["Button_Hover"]; gi.type = Image.Type.Simple; gi.preserveAspect = true; gi.raycastTarget = false; gi.color = new Color(.75f, .95f, 1f, 0);
         var label = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
         var lrt = label.GetComponent<RectTransform>(); lrt.SetParent(rt, false); lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one; lrt.sizeDelta = Vector2.zero; lrt.anchoredPosition = new Vector2(0, 2);
-        var t = label.GetComponent<TextMeshProUGUI>(); t.font = font; t.text = "BUTTON"; t.fontSize = 46; t.characterSpacing = 10; t.alignment = TextAlignmentOptions.Center;
+        var t = label.GetComponent<TextMeshProUGUI>(); t.font = font; t.text = "BUTTON"; t.fontSize = 56; t.characterSpacing = 8; t.alignment = TextAlignmentOptions.Center;
         t.color = new Color(.86f, .96f, 1f); t.raycastTarget = false; t.textWrappingMode = TextWrappingModes.NoWrap;
         var prefab = PrefabUtility.SaveAsPrefabAsset(go, ButtonPrefabPath);
         UnityEngine.Object.DestroyImmediate(go);
@@ -570,14 +572,14 @@ public static class MainMenuSceneBuilder
 
     static RectTransform Row(string name, RectTransform panel, Dictionary<string, Sprite> sp, TMP_FontAsset font, string label, Vector2 pos, out Slider slider, out Image fill)
     {
-        // Row 0.62 m wide (native aspect), label left, 0.34 m slider right. Handle 70 mm; generous raycast band.
-        var row = UIImage(name, panel, sp["Settings_Row_Background"], pos, new Vector2(620, 620 * 677f / 1966f), true).rectTransform;
-        var text = Text("Label", row, font, label, 26, new Vector2(-170, 0), new Vector2(230, 50), TextAlignmentOptions.Left);
-        text.characterSpacing = 5;
-        const float W = 340;
+        // Labels occupy their own line; the full-width slider sits underneath, inside the supplied row art.
+        var row = UIImage(name, panel, sp["Settings_Row_Background"], pos, new Vector2(640, 640 * 677f / 1966f), false).rectTransform;
+        var text = Text("Label", row, font, label, 38, new Vector2(0, 96), new Vector2(570, 55), TextAlignmentOptions.Left);
+        text.characterSpacing = 4;
+        const float W = 500;
         var sgo = new GameObject("Slider_" + label.Replace(" ", ""), typeof(RectTransform), typeof(Slider));
-        var srt = sgo.GetComponent<RectTransform>(); srt.SetParent(row, false); srt.anchoredPosition = new Vector2(110, 0); srt.sizeDelta = new Vector2(W, 70);
-        var track = UIImage("Slider_Track", srt, sp["Slider_Track"], Vector2.zero, new Vector2(W, W * 489f / 2071f), true);
+        var srt = sgo.GetComponent<RectTransform>(); srt.SetParent(row, false); srt.anchoredPosition = new Vector2(0, 0); srt.sizeDelta = new Vector2(W, 80);
+        var track = UIImage("Slider_Track", srt, sp["Slider_Track"], Vector2.zero, new Vector2(W, W * 489f / 2071f), false);
         track.raycastTarget = true; track.raycastPadding = new Vector4(0, 10, 0, 10);
         fill = UIImage("Slider_Fill", srt, sp["Slider_Fill"], Vector2.zero, new Vector2(W, W * 664f / 1665f), false);
         fill.preserveAspect = false; fill.type = Image.Type.Filled; fill.fillMethod = Image.FillMethod.Horizontal; fill.fillOrigin = (int)Image.OriginHorizontal.Left; fill.fillAmount = 1;
@@ -598,8 +600,8 @@ public static class MainMenuSceneBuilder
     // ---------- temporary intro portal = project wrapper around the purchased Vefects Dark Portal 01 ----------
     /// <summary>
     /// VFX_IntroPortal01: root (visual centre, IntroPortalVFX) → ScaleRoot → Pivot (offset so the Vefects origin
-    /// lies at the bottom of the portal) → three NESTED, unmodified Vefects prefab instances (Fade In / Loop /
-    /// Fade Out), inactive. The Vefects assets themselves are referenced, never copied or edited.
+    /// matches the measured mesh centre) → three NESTED Vefects prefab instances (Fade In / Loop /
+    /// Fade Out), inactive. Close-range overrides live in this project wrapper; vendor assets remain untouched.
     /// </summary>
     static GameObject BuildIntroPortalPrefab()
     {
@@ -607,22 +609,34 @@ public static class MainMenuSceneBuilder
         var loop = AssetDatabase.LoadAssetAtPath<GameObject>(VefectsLoop);
         var fout = AssetDatabase.LoadAssetAtPath<GameObject>(VefectsFadeOut);
         if (!fin || !loop || !fout) { L("MISSING Vefects Portal 01 prefabs under " + VefectsDir); return null; }
-        // Calibrate the visual size from the project's own authored use of the same asset: Portal_Active_Purple
-        // (VFX_Dark_Portal_01_Full) is fitted into the PortalSurface_Inactive opening of the permanent frame.
-        Vector3 centre = new Vector3(0, 1.28f, 0), size = new Vector3(2.03f, 3.21f, .2f);
-        var activeRef = GameObject.Find("PortalSystem/Portal_Active_Purple") ?? FindInactive("Portal_Active_Purple");
-        var surfRef = GameObject.Find("PortalSystem/FirstCycle_Authored/PortalSurface_Inactive");
-        if (activeRef && surfRef && surfRef.GetComponent<Renderer>())
-        {
-            float sc = activeRef.transform.lossyScale.y; var sb = surfRef.GetComponent<Renderer>().bounds;
-            centre = new Vector3(0, (sb.center.y - activeRef.transform.position.y) / sc, 0);
-            size = new Vector3(sb.size.x / sc, sb.size.y / sc, .2f);
-            L($"calibrated from Portal_Active_Purple (scale {sc:F3}) in the frame opening {sb.size.x:F2}x{sb.size.y:F2} m");
-        }
+        // Measure Portal 01's actual mesh, particle rotation, size and spawn offset. The lab frame is
+        // unrelated to these bounds. Facing alignment rotates the tall mesh towards each eye at close
+        // range; Local keeps one stable physical plane shared by both eyes.
+        var probe = UnityEngine.Object.Instantiate(loop);
+        var dark = probe.transform.Find("Dark Portal").GetComponent<ParticleSystem>();
+        dark.Simulate(1f, false, true, true);
+        var sample = new ParticleSystem.Particle[1]; dark.GetParticles(sample);
+        var bounds = dark.GetComponent<ParticleSystemRenderer>().mesh.bounds;
+        var rotation = Quaternion.Euler(sample[0].rotation3D);
+        var particleScale = sample[0].GetCurrentSize3D(dark);
+        var matrix = Matrix4x4.TRS(sample[0].position, rotation, particleScale);
+        var measured = new Bounds(matrix.MultiplyPoint3x4(bounds.min), Vector3.zero);
+        for (int i = 0; i < 8; i++) measured.Encapsulate(matrix.MultiplyPoint3x4(new Vector3(
+            (i & 1) == 0 ? bounds.min.x : bounds.max.x,
+            (i & 2) == 0 ? bounds.min.y : bounds.max.y,
+            (i & 4) == 0 ? bounds.min.z : bounds.max.z)));
+        Vector3 centre = measured.center, size = measured.size;
+        UnityEngine.Object.DestroyImmediate(probe);
         float k = IntroPortalHeight / Mathf.Max(.01f, size.y);
         L($"Vefects Portal 01 'Dark Portal' visual at scale 1: centre {centre:F2}, size {size:F2} → wrapper scale {k:F3}");
         var root = new GameObject("VFX_IntroPortal01");
         var vfx = root.AddComponent<IntroPortalVFX>();
+        var sourceMaterial = loop.transform.Find("Dark Portal").GetComponent<ParticleSystemRenderer>().sharedMaterial;
+        CopyMaterial(AssetDatabase.GetAssetPath(sourceMaterial), "M_IntroPortal01", null);
+        var introMaterial = AssetDatabase.LoadAssetAtPath<Material>(Root + "/Materials/M_IntroPortal01.mat");
+        // Preserve Portal 01's colour and shader. Its 1 m depth fade belongs to a large demo stage,
+        // not a portal within arm's reach of the player or near the lab entrance wall.
+        introMaterial.SetFloat("_DepthFade", .05f); EditorUtility.SetDirty(introMaterial);
         var scaleRoot = new GameObject("ScaleRoot").transform; scaleRoot.SetParent(root.transform, false); scaleRoot.localScale = Vector3.one * k;
         var pivot = new GameObject("Pivot").transform; pivot.SetParent(scaleRoot, false); pivot.localPosition = -centre;
         GameObject Inst(GameObject src, string name)
@@ -631,6 +645,21 @@ public static class MainMenuSceneBuilder
             g.name = name; g.SetActive(false);
             // Distortion (screen grab refraction) is not used on Quest passthrough; disabled as an instance override.
             var dist = g.transform.Find("Distortion"); if (dist) dist.gameObject.SetActive(false);
+            // Floor-wide shockwaves and metre-long tendrils are authored for a distant showcase camera.
+            // The close MR version keeps the purchased portal mesh + smoke, without geometry crossing the head.
+            foreach (Transform child in g.transform)
+                if (child.name == "Base" || child.name == "Dark Portal Base Souler Out" || child.name == "Light Spawn" || child.name.StartsWith("Tendrils")) child.gameObject.SetActive(false);
+            var surface = g.transform.Find("Dark Portal").GetComponent<ParticleSystemRenderer>();
+            surface.alignment = ParticleSystemRenderSpace.Local;
+            surface.sharedMaterial = introMaterial;
+            foreach (var ps in g.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                if (ps.name.StartsWith("Smoke"))
+                {
+                    var main = ps.main; main.startSizeMultiplier *= .3f;
+                    var color = main.startColor; color.color = new Color(.22f, .10f, .4f, .12f); main.startColor = color;
+                }
+            }
             foreach (var a in g.GetComponentsInChildren<AudioSource>(true)) { a.playOnAwake = false; a.enabled = false; L("  disabled Vefects AudioSource on " + a.name); }
             return g;
         }
@@ -639,7 +668,7 @@ public static class MainMenuSceneBuilder
         vfx.loop = Inst(loop, "Portal01_Loop");
         vfx.fadeOut = Inst(fout, "Portal01_FadeOut");
         vfx.visualHeight = IntroPortalHeight; vfx.visualWidth = size.x * k;
-        vfx.readableDelay = 1.8f; vfx.loopDelay = 2.6f; vfx.instability = .4f;
+        vfx.readableDelay = 1.1f; vfx.loopDelay = 1.5f; vfx.instability = .4f;
         var prefab = PrefabUtility.SaveAsPrefabAsset(root, IntroPortalPrefabPath);
         UnityEngine.Object.DestroyImmediate(root);
         L($"intro portal wrapper: {IntroPortalPrefabPath} (height {IntroPortalHeight:F2} m, width {size.x * k:F2} m)");
@@ -702,9 +731,9 @@ public static class MainMenuSceneBuilder
         var cm = new GameObject("Mesh"); cm.transform.SetParent(crystal.transform, false);
         cm.AddComponent<MeshFilter>().sharedMesh = crystalMesh ? crystalMesh : meshes["Cube"];
         var cmr = cm.AddComponent<MeshRenderer>(); cmr.sharedMaterial = mats["M_MenuCrystalUnstable"]; Quiet(cmr);
-        Normalize(crystal.transform, cm.transform, .14f);
+        Normalize(crystal.transform, cm.transform, .20f);
         // Accent close to the centre: right of the logo, above the right cluster, never over the buttons.
-        list.Add(Place(crystal.transform, ws, new Vector3(.48f, .44f, -.06f), new Vector3(10, 20, -25), 0, true, 0));
+        list.Add(Place(crystal.transform, ws, new Vector3(.63f, .32f, -.08f), new Vector3(10, 20, -25), 0, true, 0));
 
         // Existing scientist lore props (red binder, flask, badge, portal blueprints): stripped copies.
         var setPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PropSetPath);
@@ -716,10 +745,10 @@ public static class MainMenuSceneBuilder
             (Transform t, string name, float size, Vector3 pos, Vector3 rot)[] picks =
             {
                 // Right cluster: binder, flask, badge (+ one formula sheet below). Left cluster: blueprints.
-                (set.researchBinder, "Prop_RedResearchBinder", .22f, new Vector3(.57f, -.05f, .03f), new Vector3(-15, -35, 12)),
-                (set.energyFlask, "Prop_EnergyFlask", .17f, new Vector3(.63f, -.34f, -.02f), new Vector3(0, 20, 6)),
-                (set.portalBlueprints, "Prop_PortalBlueprints", .30f, new Vector3(-.57f, .10f, .04f), new Vector3(-70, -22, 0)),
-                (set.researcherBadge, "Prop_ResearcherBadge", .11f, new Vector3(.50f, .19f, -.02f), new Vector3(-78, 12, 15)),
+                (set.researchBinder, "Prop_RedResearchBinder", .29f, new Vector3(.70f, -.05f, .10f), new Vector3(65, -12, -12)),
+                (set.energyFlask, "Prop_EnergyFlask", .24f, new Vector3(.67f, -.38f, -.06f), new Vector3(0, 0, -12)),
+                (set.portalBlueprints, "Prop_PortalBlueprints", .32f, new Vector3(-.70f, -.07f, .04f), new Vector3(12, 12, 8)),
+                (set.researcherBadge, "Prop_ResearcherBadge", .14f, new Vector3(.86f, -.24f, .10f), new Vector3(12, -15, 12)),
             };
             int i = 1;
             foreach (var p in picks)
@@ -728,6 +757,7 @@ public static class MainMenuSceneBuilder
                 var holder = new GameObject(p.name).transform;
                 p.t.SetParent(holder, true);
                 p.t.localPosition = Vector3.zero;
+                p.t.localRotation = Quaternion.identity;
                 Strip(p.t.gameObject);
                 Normalize(holder, p.t, p.size);
                 list.Add(Place(holder, ws, p.pos, p.rot, i * 1.3f, false, i++));
@@ -750,24 +780,26 @@ public static class MainMenuSceneBuilder
         Ellipse("Socket_R", model, holoMat, new Vector3(.06f, 0, 0), .009f, .009f, new Color(.7f, .45f, 1f, 1f));
         Ellipse("Socket_T", model, holoMat, new Vector3(0, .085f, 0), .009f, .009f, new Color(1f, .4f, .45f, 1f));
         Normalize(inst2, inst2, .26f);
-        list.Add(Place(inst2, ws, new Vector3(-.56f, -.36f, 0f), new Vector3(0, 20, 0), 2.7f, false, 5));
+        list.Add(Place(inst2, ws, new Vector3(-.70f, -.43f, -.04f), new Vector3(0, -8, 0), 2.7f, false, 5));
 
         // Formula sheets (virtual holographic sheets with formulas).
         string[] formulas =
         {
-            "R(t) = R0 * e^(k*t)\nk = (E_rift - E_c) / h\ndPhi = 2pi * n / 3",
-            "S1 + S2 + S3 -> STABLE\nE = SUM k_i * |psi_i|^2\nf = 1 / (2pi * sqrt(LC))"
+            "PHASE COHERENCE\n\nR(t) = R0 e^(kt)\ndPhi = 2pi n / 3",
+            "RIFT RESONANCE\n\nS1 + S2 + S3\nE = h f"
         };
         for (int s = 0; s < 2; s++)
         {
             var sheet = new GameObject("Prop_FormulaSheet_" + (s + 1)).transform;
-            Primitive("Sheet", sheet, meshes["Quad"], mats["M_MenuHologramSheet"], Vector3.zero, new Vector3(.24f, .32f, 1));
+            // A floating diagram in room space, not an opaque cyan rectangle.
+            Line("TopRule", sheet, holoMat, new Color(.25f, .75f, 1, .65f), new Vector3(-.14f, .11f, 0), new Vector3(.14f, .11f, 0));
+            Line("LowerRule", sheet, holoMat, new Color(.25f, .75f, 1, .3f), new Vector3(-.14f, -.105f, 0), new Vector3(.07f, -.105f, 0));
             var tgo = new GameObject("Formulas", typeof(TextMeshPro)); tgo.transform.SetParent(sheet, false); tgo.transform.localPosition = new Vector3(0, 0, -.002f);
-            var tmp = tgo.GetComponent<TextMeshPro>(); tmp.font = font; tmp.text = formulas[s]; tmp.fontSize = .2f; tmp.alignment = TextAlignmentOptions.Center;
-            tmp.color = new Color(.75f, .93f, 1f, .9f); tmp.rectTransform.sizeDelta = new Vector2(.22f, .29f); tmp.textWrappingMode = TextWrappingModes.Normal;
+            var tmp = tgo.GetComponent<TextMeshPro>(); tmp.font = font; tmp.text = formulas[s]; tmp.fontSize = .28f; tmp.alignment = TextAlignmentOptions.Left;
+            tmp.color = new Color(.57f, .87f, 1f, .78f); tmp.rectTransform.sizeDelta = new Vector2(.28f, .22f); tmp.textWrappingMode = TextWrappingModes.NoWrap;
             var tr = tgo.GetComponent<MeshRenderer>(); Quiet(tr);
             // Sheet 1 in the left cluster, sheet 2 completes the right cluster.
-            list.Add(Place(sheet, ws, s == 0 ? new Vector3(-.66f, -.10f, .14f) : new Vector3(.64f, .38f, .12f), new Vector3(0, s == 0 ? -30 : 28, s == 0 ? 4 : -5), 1.9f + s * 1.7f, false, 6 + s));
+            list.Add(Place(sheet, ws, s == 0 ? new Vector3(-.75f, .16f, .17f) : new Vector3(.74f, .57f, .17f), new Vector3(0, s == 0 ? -8 : 8, s == 0 ? 3 : -3), 1.9f + s * 1.7f, false, 6 + s));
         }
 
         // Portal schematics: Panel_Background as a virtual sheet with a line drawing of the frame and sockets.
@@ -782,7 +814,7 @@ public static class MainMenuSceneBuilder
         Ellipse("Socket_Blue", schem, lineMat, new Vector3(.06f, .04f, -.003f), .012f, .012f, new Color(.3f, .7f, 1f, 1f));
         Ellipse("Socket_Purple", schem, lineMat, new Vector3(.06f, .0f, -.003f), .012f, .012f, new Color(.7f, .45f, 1f, 1f));
         Ellipse("Socket_Red", schem, lineMat, new Vector3(.06f, -.04f, -.003f), .012f, .012f, new Color(1f, .4f, .45f, 1f));
-        list.Add(Place(schem, ws, new Vector3(-.58f, .42f, .10f), new Vector3(0, -22, 3), 3.4f, false, 8));
+        list.Add(Place(schem, ws, new Vector3(-.71f, .42f, .10f), new Vector3(0, -10, 5), 3.4f, false, 8));
 
         foreach (var r in ws.GetComponentsInChildren<Renderer>(true)) { r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; }
         L("workspace props: " + string.Join(", ", list.Select(p => p.name)));
@@ -841,8 +873,10 @@ public static class MainMenuSceneBuilder
         prop.SetParent(ws, false); prop.localPosition = pos; prop.localRotation = Quaternion.Euler(euler);
         var f = prop.gameObject.AddComponent<FloatingProp>();
         f.phase = phase; f.unstable = unstable; f.suctionOrder = order;
-        f.spinDegreesPerSecond = unstable ? new Vector3(8, 22, 0) : new Vector3(0, order % 2 == 0 ? 5 : -5, 0);
-        f.bobHeight = unstable ? .01f : .012f;
+        // Papers and labels stay readable even if the player spends several minutes in SETTINGS.
+        f.spinDegreesPerSecond = unstable ? new Vector3(4, 16, 0) : Vector3.zero;
+        f.swayDegrees = unstable ? 3 : 2;
+        f.bobHeight = unstable ? .01f : .006f;
         return f;
     }
 

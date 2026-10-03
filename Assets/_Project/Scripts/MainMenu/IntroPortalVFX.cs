@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// Controller for the project wrapper prefab around the purchased Vefects "Dark Portal 01" effect
 /// (Assets/Vefects/Dark Portal VFX URP/VFX/Dark Portal/Particles/Loop/VFX_Dark_Portal_01_Loop_Fade_In / _Loop /
-/// _Loop_Fade_Out — nested, unmodified prefab instances). Used only for the TEMPORARY free-standing intro portal
+/// _Loop_Fade_Out — nested instances with close-range wrapper overrides). Used only for the TEMPORARY free-standing intro portal
 /// (menu prologue and the arrival collapse in the lab). It is never placed in PortalSystem, never touches
 /// PortalProgressController, sockets or Portal_Active_Purple.
 /// <para>Sequence: Open() plays Fade In, then Loop holds the portal; Close() swaps to Fade Out. Instability
@@ -88,6 +88,7 @@ public sealed class IntroPortalVFX : MonoBehaviour
         if (Current == Phase.Hidden || Current == Phase.Closed) return;
         if (Current == Phase.Opening && Time.time - OpenedAt >= loopDelay)
         {
+            fadeIn.SetActive(false); // never render two complete portal surfaces on top of one another
             loop.SetActive(true);
             Current = Phase.Open;
         }

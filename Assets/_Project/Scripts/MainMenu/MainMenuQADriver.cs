@@ -21,7 +21,7 @@ using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 /// <summary>
 /// Editor-only synthetic QA for MainMenu_MR → intro portal → Maingame_MR arrival. Created only in Play
 /// Mode (never saved) and kept alive across the single scene change. UI is driven through the real
-/// right Near/Far interactor ray, TrackedDeviceGraphicRaycaster and XRUIInputModule; only the Trigger
+/// Near/Far interactor ray (right on run 1, left on run 2), TrackedDeviceGraphicRaycaster and XRUIInputModule; only the Trigger
 /// value is fed through the interactor's own uiPressInput reader (manual mode) because the Editor has no
 /// physical controller. NOT a Quest test: no passthrough, real controllers, haptics or 72 Hz.
 /// </summary>
@@ -67,6 +67,7 @@ public sealed class MainMenuQADriver : MonoBehaviour
     }
 
     const string ArmKey = "SR_MenuQA_Arm";
+    const string PairFirstLabelKey = "SR_MenuQA_PairFirstLabel";
     /// <summary>Arms a run that starts automatically at the very beginning of the next Play session.</summary>
     public static void Arm(string args) => UnityEditor.SessionState.SetString(ArmKey, args);
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -162,7 +163,9 @@ public sealed class MainMenuQADriver : MonoBehaviour
     void BindHand()
     {
         origin = FindFirstObjectByType<XROrigin>(); eye = origin.Camera;
-        hand = FindObjectsByType<NearFarInteractor>(FindObjectsInactive.Include, FindObjectsSortMode.None).FirstOrDefault(x => Path(x.transform).Contains("Right Controller"));
+        string controller = firstRun ? "Right Controller" : "Left Controller";
+        hand = FindObjectsByType<NearFarInteractor>(FindObjectsInactive.Include, FindObjectsSortMode.None).FirstOrDefault(x => Path(x.transform).Contains(controller));
+        Check(hand != null, "UI test uses " + controller + " Near/Far interactor");
         handPose = hand ? hand.GetComponentInParent<TrackedPoseDriver>() : null;
         press = hand ? hand.uiPressInput : null;
         // The Editor simulator owns the controller transforms, so the QA points the interactor's own far
@@ -186,10 +189,10 @@ public sealed class MainMenuQADriver : MonoBehaviour
         if (press != null) { press.QueueManualState(false, 0, false, false); press.inputSourceMode = pressModeWas; press = null; }
     }
 
-    /// <summary>Point the right controller (its own transform; TrackedPoseDriver paused) at a world point.</summary>
+    /// <summary>Point the QA-owned caster origin at a world point; never changes the authored hand pose.</summary>
     void Aim(Vector3 target)
     {
-        var from = eye.transform.position + eye.transform.right * .18f - Vector3.up * .25f + eye.transform.forward * .15f;
+        var from = eye.transform.position + eye.transform.right * (firstRun ? .18f : -.18f) - Vector3.up * .25f + eye.transform.forward * .15f;
         qaRay.SetPositionAndRotation(from, Quaternion.LookRotation(target - from, Vector3.up));
     }
     IEnumerator Press(bool down)
@@ -255,12 +258,15 @@ public sealed class MainMenuQADriver : MonoBehaviour
         if (!captureShots) yield break;
         yield return new WaitForEndOfFrame();
         Directory.CreateDirectory(ShotDir);
+        // Keep an unmodified Game-view frame next to each diagnostic view. The diagnostic camera below
+        // is useful for comparisons, but is not evidence of actual XR eye rendering or hand visibility.
+        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(ShotDir, runLabel + "_" + name + "_gameview.png"));
         // Hide the simulated hands/rays for the picture only (restored right after).
         var hidden = origin.GetComponentsInChildren<Renderer>().Where(r => r.enabled && (Path(r.transform).Contains("Controller") || Path(r.transform).Contains("Hand"))).ToArray();
         foreach (var r in hidden) r.enabled = false;
         var go = new GameObject("EditorOnly_QAShotCamera") { hideFlags = HideFlags.HideAndDontSave };
         var cam = go.AddComponent<Camera>();
-        cam.CopyFrom(eye); cam.stereoTargetEye = StereoTargetEyeMask.None; cam.fieldOfView = fov; cam.nearClipPlane = .02f; cam.farClipPlane = 80;
+        cam.CopyFrom(eye); cam.fieldOfView = fov; cam.nearClipPlane = .02f; cam.farClipPlane = 80;
         if (pos.HasValue) cam.transform.SetPositionAndRotation(pos.Value, Quaternion.LookRotation(target.Value - pos.Value, Vector3.up));
         else cam.transform.SetPositionAndRotation(eye.transform.position, eye.transform.rotation);
         if (cam.clearFlags == CameraClearFlags.SolidColor && cam.backgroundColor.a < .5f) cam.backgroundColor = new Color(.035f, .055f, .068f, 1);
@@ -281,10 +287,24 @@ public sealed class MainMenuQADriver : MonoBehaviour
     static bool AnyVefectsActive(IntroPortalVFX p) => p && ((p.fadeIn && p.fadeIn.activeInHierarchy) || (p.loop && p.loop.activeInHierarchy) || (p.fadeOut && p.fadeOut.activeInHierarchy));
     static bool UsesVefectsPortal01(IntroPortalVFX p)
     {
-        if (!p || !p.loop) return false;
-        var dark = p.loop.transform.Find("Dark Portal");
-        var r = dark ? dark.GetComponent<ParticleSystemRenderer>() : null;
-        return r && r.sharedMaterial && r.sharedMaterial.shader && r.sharedMaterial.shader.name.StartsWith("/_Vefects_/") && r.sharedMaterial.name.Contains("Dark_Portal_01");
+        if (!p) return false;
+        // Play Mode scene instances do not reliably retain Editor prefab-source links. Compare the
+        // actual mesh, shader and texture references with all three purchased source prefabs instead.
+        var instances = new[] { p.fadeIn, p.loop, p.fadeOut };
+        var suffixes = new[] { "_Fade_In", "", "_Fade_Out" };
+        for (int i = 0; i < instances.Length; i++)
+        {
+            var source = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Vefects/Dark Portal VFX URP/VFX/Dark Portal/Particles/Loop/VFX_Dark_Portal_01_Loop" + suffixes[i] + ".prefab");
+            if (!instances[i] || !source) return false;
+            var r = instances[i].transform.Find("Dark Portal")?.GetComponent<ParticleSystemRenderer>();
+            var expected = source.transform.Find("Dark Portal").GetComponent<ParticleSystemRenderer>();
+            if (!r || r.mesh != expected.mesh || !r.sharedMaterial || r.sharedMaterial.shader != expected.sharedMaterial.shader) return false;
+            foreach (var property in expected.sharedMaterial.GetTexturePropertyNames())
+                if (r.sharedMaterial.GetTexture(property) != expected.sharedMaterial.GetTexture(property)) return false;
+            if (r.alignment != ParticleSystemRenderSpace.Local) return false;
+        }
+        return true;
     }
     static bool HandMadePortalPresent() =>
         FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None).Any(r => r.sharedMaterial && r.sharedMaterial.shader && r.sharedMaterial.shader.name == "SpatialRift/RiftPortal");
@@ -314,6 +334,8 @@ public sealed class MainMenuQADriver : MonoBehaviour
         Check(Count<MRUK>() == 0, "no MRUK in the menu (menu never depends on a saved room)");
         Check(Count<RealityShiftController>() == 0 && GameObject.Find("LabRoot") == null && Count<PortalProgressController>() == 0, "no laboratory before START (no LabRoot, RealityShiftController, PortalSystem)");
         Check(Count<QuestTrackingBootstrap>() == 1 && Count<UnityEngine.XR.Interaction.Toolkit.XRInteractionManager>() == 1, "one QuestTrackingBootstrap and one XR Interaction Manager");
+        Check(FindObjectsByType<UnityEngine.XR.Interaction.Toolkit.Inputs.InputActionManager>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+            .Count(x => !x.GetComponentInParent<XRInteractionSimulator>(true)) == 1, "one gameplay InputActionManager in the menu (Editor simulator input is separate)");
         Check(Count<XRInteractionSimulator>() <= 1, "at most one XR Interaction Simulator (inactive in the scene asset)");
         var roots = FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(c => c.isRootCanvas && !c.GetComponentInParent<XRInteractionSimulator>(true)).ToArray();
         Note("root canvases: " + string.Join(", ", roots.Select(c => Path(c.transform) + (c.gameObject.activeInHierarchy ? "" : " (inactive)") + " " + c.renderMode)));
@@ -343,20 +365,26 @@ public sealed class MainMenuQADriver : MonoBehaviour
         float logoOverlap = mainPanelRt.TransformPoint(new Vector3(0, mainPanelRt.rect.yMax, 0)).y - logoImg.TransformPoint(new Vector3(0, logoImg.rect.yMin, 0)).y;
         Note($"sizes: panel {panelW:F2}x{panelH:F2} m, logo {logoW:F2} m, buttons {buttonW:F2} m, composition height {compTop - compBottom:F2} m, logo overlaps panel top by {logoOverlap:F2} m, button column centre {buttonsY - menu.PlacementHead.y:+0.00;-0.00} m vs eyes");
         Check(panelW >= .70f && panelW <= .85f, $"panel width {panelW:F2} m (0.70–0.85)");
-        Check(compTop - compBottom >= .80f && compTop - compBottom <= 1.0f, $"composition height {compTop - compBottom:F2} m (0.80–1.0)");
+        var panelImage = menu.mainPanel.GetComponent<Image>();
+        Check(panelImage.preserveAspect && panelImage.type == Image.Type.Simple && Mathf.Abs(panelW / panelH - panelImage.sprite.rect.width / panelImage.sprite.rect.height) < .01f, "portrait panel retains the supplied artwork aspect ratio (no 9-slice flattening)");
         Check(logoW >= .60f && logoW <= .72f, $"logo width {logoW:F2} m (0.60–0.72)");
-        Check(buttonW >= .48f && buttonW <= .58f && Mathf.Abs(WorldWidth(menu.settingsButton.transform as RectTransform) - buttonW) < .001f && Mathf.Abs(WorldWidth(menu.exitButton.transform as RectTransform) - buttonW) < .001f, $"three equal buttons {buttonW:F2} m wide (0.48–0.58)");
-        Check(logoOverlap > .04f && logoOverlap < .16f, $"logo joined to the panel top (overlap {logoOverlap:F2} m)");
+        Check(Mathf.Abs(buttonW - .60f) < .01f && Mathf.Abs(WorldWidth(menu.settingsButton.transform as RectTransform) - buttonW) < .001f && Mathf.Abs(WorldWidth(menu.exitButton.transform as RectTransform) - buttonW) < .001f, $"three equal 0.60 m buttons ({buttonW:F2})");
+        Check(logoRt.GetSiblingIndex() > menu.settingsPanel.transform.GetSiblingIndex() && logoRt.GetSiblingIndex() > mainPanelRt.GetSiblingIndex(), "shared logo draws above both panels (SETTINGS cannot clip its bottom)");
         float d1 = Center(startRt).y - Center(menu.settingsButton.transform as RectTransform).y, d2 = Center(menu.settingsButton.transform as RectTransform).y - Center(menu.exitButton.transform as RectTransform).y;
         Check(Mathf.Abs(d1 - d2) < .002f, $"even button spacing ({d1:F3} / {d2:F3} m)");
         float dy = buttonsY - menu.PlacementHead.y;
-        Check(dy <= -.05f && dy >= -.15f, $"button column {dy:F2} m vs eye height (−0.05…−0.15)");
+        Check(dy <= -.10f && dy >= -.30f, $"button column {dy:F2} m below eye height, within comfortable lower-centre area");
         Check(Vector3.Angle(menu.PlacedPose.rotation * Vector3.forward, flat) < .5f, "menu rotated toward the player once");
         var wsR = menu.workspace.GetComponentsInChildren<Renderer>().Where(r => !(r is ParticleSystemRenderer)).ToArray();
-        var wsB = wsR[0].bounds; foreach (var r in wsR) wsB.Encapsulate(r.bounds);
-        var wsLocal = menu.menuAnchor.InverseTransformVector(wsB.size);
-        Note($"workspace bounds ≈ {Mathf.Abs(wsLocal.x):F2} m wide, {Mathf.Abs(wsLocal.y):F2} m high");
-        Check(Mathf.Abs(wsLocal.x) <= 1.65f, $"workspace width {Mathf.Abs(wsLocal.x):F2} m (≤ ~1.6)");
+        var wsB = new Bounds(menu.menuAnchor.InverseTransformPoint(wsR[0].bounds.center), Vector3.zero);
+        foreach (var r in wsR)
+        {
+            var b = r.localBounds;
+            for (int i = 0; i < 8; i++) wsB.Encapsulate(menu.menuAnchor.InverseTransformPoint(r.transform.TransformPoint(new Vector3(
+                (i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z))));
+        }
+        Note($"workspace menu-local bounds {wsB.size.x:F2} m wide, {wsB.size.y:F2} m high");
+        Check(wsB.size.x <= 2.05f, $"workspace width {wsB.size.x:F2} m (two compact side clusters)");
         bool overButtons = false;
         foreach (var r in wsR)
         {
@@ -377,7 +405,7 @@ public sealed class MainMenuQADriver : MonoBehaviour
             float expSfx = -1, expMusic = -1; string pairLabel = "";
             if (File.Exists(StatePath)) { var parts = File.ReadAllText(StatePath).Split('|'); pairLabel = parts[0]; expSfx = float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture); expMusic = float.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture); }
             Note($"pair state from '{pairLabel}': SFX={expSfx:F3} MUSIC={expMusic:F3}");
-            Check(expSfx >= 0 && pairLabel.StartsWith("run1"), "pair-state written by the preceding run 1 of this pair");
+            Check(expSfx >= 0 && !string.IsNullOrEmpty(pairLabel) && pairLabel == UnityEditor.SessionState.GetString(PairFirstLabelKey, ""), "pair-state written by the preceding first run in this Editor session");
             Check(Mathf.Abs(menu.sfxSlider.value - expSfx) < .001f && Mathf.Abs(menu.musicSlider.value - expMusic) < .001f, $"volumes persisted across Stop→Play (SFX {menu.sfxSlider.value:F3}, MUSIC {menu.musicSlider.value:F3})");
             Check(Mathf.Abs(MixerDb("SFXVolume") - SpatialRiftAudioSettings.ToDecibels(expSfx)) < .05f && Mathf.Abs(MixerDb("MusicVolume") - SpatialRiftAudioSettings.ToDecibels(expMusic)) < .05f, $"saved volumes applied to the AudioMixer at launch ({MixerDb("SFXVolume"):F1} / {MixerDb("MusicVolume"):F1} dB)");
         }
@@ -418,7 +446,12 @@ public sealed class MainMenuQADriver : MonoBehaviour
         yield return Click(menu.backButton, "BACK");
         yield return Until(() => menu.State == MainMenuController.MenuState.Main, 2, "BACK returns to the main panel");
         Check(Math.Abs(PlayerPrefs.GetFloat(SpatialRiftAudioSettings.SfxKey) - sfxSet) < .0001f && Math.Abs(PlayerPrefs.GetFloat(SpatialRiftAudioSettings.MusicKey) - musicSet) < .0001f, "volumes saved to PlayerPrefs on leaving SETTINGS");
-        if (firstRun) { Directory.CreateDirectory(System.IO.Path.GetDirectoryName(StatePath)); File.WriteAllText(StatePath, string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}|{1:R}|{2:R}|{3:O}", runLabel, sfxSet, musicSet, DateTime.Now)); }
+        if (firstRun)
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(StatePath));
+            File.WriteAllText(StatePath, string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}|{1:R}|{2:R}|{3:O}", runLabel, sfxSet, musicSet, DateTime.Now));
+            UnityEditor.SessionState.SetString(PairFirstLabelKey, runLabel);
+        }
         yield return Click(menu.settingsButton, "SETTINGS (2nd)");
         yield return Until(() => menu.State == MainMenuController.MenuState.Settings, 2, "SETTINGS opens again");
         Check(Mathf.Abs(menu.sfxSlider.value - sfxSet) < .0001f && Mathf.Abs(menu.musicSlider.value - musicSet) < .0001f, "volumes kept across SETTINGS → BACK → SETTINGS");
@@ -490,17 +523,17 @@ public sealed class MainMenuQADriver : MonoBehaviour
         Check(!originMovedBeforeBlack && intro.MaxOriginDrift < 1e-4f, "XR Origin not moved in the menu scene (no move before black)");
         Check(lastAlpha < .05f && propsStayedDuringDissolve, "canvas dissolved while the workspace props stayed");
         Check(intro.PortalOpenedAt > .7f && intro.PortalOpenedAt < 1.2f && Mathf.Abs(intro.SpawnSfxAt + .43f - intro.PortalOpenedAt) < .2f, "Vefects Portal 01 appears where the menu was, in sync with SFX_IntroPortal_Spawn");
-        Check(intro.PortalHeadDistance >= 1.0f && intro.PortalHeadDistance <= 1.3f, $"portal {intro.PortalHeadDistance:F2} m from the head (1.0–1.3)");
+        Check(intro.PortalHeadDistance >= .999f && intro.PortalHeadDistance <= 1.301f, $"portal {intro.PortalHeadDistance:F6} m from the head (1.0–1.3, 1 mm numerical tolerance)");
         Check(portalAngle >= 0 && portalAngle < 5, $"portal straight ahead ({portalAngle:F1}°), free-standing (no lab frame in this scene)");
         Check(facingOk, "portal front faces the player");
         Check(handsInFront, "both virtual hands are in front of the portal");
-        Check(intro.VoicePlayCount == 1 && Mathf.Abs(intro.VoiceAt - intro.ReadableAt - .5f) < .1f && intro.voice.spatialBlend == 0, "VO played once, 2D, ~0.5 s after the portal became readable");
+        Check(intro.VoicePlayCount == 1 && Mathf.Abs(intro.VoiceAt - intro.ReadableAt - .5f) < .1f && intro.voice.spatialBlend == 0, "VO played once, 2D, 0.5 s after scheduled reveal (visual readability needs image review)");
         Check(intro.PropOrder.Count == propCount && intro.PropOrder[0].Contains("Crystal"), "crystal pulled first, then the other props");
         Check(intro.PropGoneAt.Count == propCount && intro.PropGoneAt.All(x => x < intro.BlackAt), "every prop vanished after crossing the portal plane, before black");
         Check(intro.SuctionSfxAt > 0 && intro.SuctionSfxAt < intro.PropGoneAt.Min() + 2f, "SFX_IntroPortal_Suction played during the suction");
         Check(intro.HapticPulses > 0, "haptic pulses sent to the controllers (Editor: API call only)");
         Check(maxDarken > .3f && maxVignette > .6f, $"passthrough darkening + comfort vignette (darken {maxDarken:F2}, vignette {maxVignette:F2})");
-        Check(intro.MaxGrowth >= intro.growScale * .95f, "portal grew/approached to cover the view before black");
+        Check(intro.MaxGrowth >= intro.growScale * .95f, "portal reached the configured growth (view coverage needs image review)");
         Check(intro.BlackAt > 9.5f && intro.BlackAt < 12f && intro.ActivatedAt >= intro.BlackAt, $"Maingame_MR activated only under full black (t={intro.ActivatedAt:F2} s)");
 
         // G. Arrival in Maingame_MR at the EXISTING entrance start.
@@ -515,6 +548,8 @@ public sealed class MainMenuQADriver : MonoBehaviour
         Check(arrival && arrival.HandoffConsumed, "IntroArrival consumed the handoff");
         Check(Count<XROrigin>() == 1 && CountActive<Camera>() == 1 && Count<EventSystem>() == 1 && Count<AudioListener>() == 1, "after the scene change: one XR Origin, one camera, one EventSystem, one AudioListener");
         Check(Count<ARCameraManager>() == 1 && Count<MRUK>() == 1 && Count<RealityShiftController>() == 1 && Count<QuestTrackingBootstrap>() == 1 && Count<UnityEngine.XR.Interaction.Toolkit.XRInteractionManager>() == 1 && Count<XRInteractionSimulator>() <= 1, "no duplicated ARCameraManager / MRUK / RealityShiftController / bootstrap / interaction manager / simulator");
+        Check(FindObjectsByType<UnityEngine.XR.Interaction.Toolkit.Inputs.InputActionManager>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+            .Count(x => !x.GetComponentInParent<XRInteractionSimulator>(true)) == 1, "one gameplay InputActionManager after loading the laboratory");
         Check(Count<MainMenuController>() == 0 && Count<IntroPortalSequence>() == 0 && Count<FloatingProp>() == 0, "menu, props and menu VFX gone with MainMenu_MR");
         var reality = FindFirstObjectByType<RealityShiftController>(FindObjectsInactive.Include);
         var portalCtl = FindFirstObjectByType<PortalProgressController>(FindObjectsInactive.Include);
@@ -546,6 +581,7 @@ public sealed class MainMenuQADriver : MonoBehaviour
         var toPortal = tp.transform.position - eye.transform.position;
         Check(tp.gameObject.activeInHierarchy && tp.Current == IntroPortalVFX.Phase.Open && Vector3.Angle(Vector3.ProjectOnPlane(toPortal, Vector3.up), Vector3.ProjectOnPlane(eye.transform.forward, Vector3.up)) < 5f, "the separate temporary portal stands straight ahead");
         Check(Vector3.Angle(tp.transform.forward, Vector3.ProjectOnPlane(toPortal, Vector3.up)) < 5f, "temporary portal faces the player");
+        Check(Mathf.Abs(tp.transform.position.y - eye.transform.position.y) < .05f, "temporary portal centre is at gaze height, not below the hands");
         foreach (var h in new[] { "Left Controller", "Right Controller" })
         {
             var ht = origin.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name == h);
@@ -562,6 +598,12 @@ public sealed class MainMenuQADriver : MonoBehaviour
         Check(tp.Current == IntroPortalVFX.Phase.Closing && tp.fadeOut.activeInHierarchy && !tp.loop.activeInHierarchy, "standard Vefects Portal 01 Fade Out used for the collapse");
         yield return Wait(.6f);
         yield return Shot("08_collapse", 75);
+        float earlyGrowth = tp.growth;
+        yield return Wait(.5f);
+        Check(tp.growth < earlyGrowth && tp.growth > .08f, "portal contracts progressively before disappearing");
+        yield return Shot("08b_collapse_middle", 75);
+        yield return Wait(.4f);
+        yield return Shot("08c_collapse_late", 75);
         yield return Until(() => arrival.Current == IntroArrival.Phase.Done, 8, "collapse finished");
         Check((origin.transform.position - originAfter).sqrMagnitude < 1e-8f, "XR Origin not moved after the black frame");
         Check((eye.transform.localPosition - camLocal2).sqrMagnitude < 1e-8f && Quaternion.Angle(eye.transform.localRotation, camLocalRot2) < .01f, "Main Camera local pose untouched during arrival");

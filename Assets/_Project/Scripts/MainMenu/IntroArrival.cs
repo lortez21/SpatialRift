@@ -14,7 +14,7 @@ using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 /// Main Camera is never written.</para>
 /// <para>Then a SEPARATE temporary Vefects Portal 01 (wrapper VFX_IntroPortal01, root object of this system,
 /// never a child of PortalSystem, never touching PortalProgressController / sockets / Portal_Active_Purple)
-/// stands on the floor ~1.3 m in front of the player, facing them. Fade in from black, short unstable hold,
+/// floats at gaze height ~1.3 m in front of the player, facing them. Fade in from black, short unstable hold,
 /// SFX_IntroPortal_Collapse with the Vefects Fade Out while it shrinks, then the temporary objects are disabled.
 /// Locomotion/turn, the X phase shift and all interactors are blocked during the arrival and restored after.</para>
 /// </summary>
@@ -142,7 +142,7 @@ public sealed class IntroArrival : MonoBehaviour
         LocksActive = false;
     }
 
-    /// <summary>Floor point straight ahead of the head; distance shortened if the portal volume would hit geometry.</summary>
+    /// <summary>Centre straight ahead of the tracked gaze; distance shortened if the portal volume would hit geometry.</summary>
     void PlacePortal(Transform eye, float floorY)
     {
         var fwd = Vector3.ProjectOnPlane(eye.forward, Vector3.up);
@@ -153,7 +153,7 @@ public sealed class IntroArrival : MonoBehaviour
         PortalSpaceClear = false;
         for (float d = portalDistance; d >= minPortalDistance - .001f; d -= .05f)
         {
-            var c = eye.position + fwd * d; c.y = floorY + portal.visualHeight * .5f;
+            var c = eye.position + fwd * d; c.y = Mathf.Max(eye.position.y, floorY + portal.visualHeight * .5f);
             var hits = Physics.OverlapBox(c + Vector3.up * .05f, half - new Vector3(0, .05f, 0), rot, ~0, QueryTriggerInteraction.Ignore);
             string blocker = "";
             foreach (var h in hits) if (!h.transform.IsChildOf(origin.transform)) { blocker = h.name; break; }
@@ -191,7 +191,7 @@ public sealed class IntroArrival : MonoBehaviour
         }
         Debug.Log($"[IntroArrival] ARRIVED head={ArrivalHead:F3} origin={ArrivalOrigin:F3} yaw={ArrivalYaw:F1} capsuleClear={ArrivalSpaceClear}{(ArrivalSpaceClear ? "" : " blocked by " + ArrivalObstacle)}");
 
-        // Separate temporary portal straight ahead, standing on the floor, facing the player — placed and
+        // Separate temporary portal straight ahead at gaze height, facing the player — placed and
         // already open (Vefects Loop) while still black, so it is the first thing seen.
         PlacePortal(eye.transform, ArrivalOrigin.y);
         portal.gameObject.SetActive(true);

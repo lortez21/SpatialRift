@@ -49,10 +49,10 @@ MonoBehaviour:
   fadeIn: {fileID: 6424857210766343196}
   loop: {fileID: 1371292879515717180}
   fadeOut: {fileID: 6869826132334839899}
-  loopDelay: 2.6
-  readableDelay: 1.8
-  visualHeight: 2.1
-  visualWidth: 1.3237354
+  loopDelay: 1.5
+  readableDelay: 1.1
+  visualHeight: 1.9
+  visualWidth: 1.3295124
   instability: 0.4
   growth: 1
 --- !u!1 &6960447303282588749
@@ -81,7 +81,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 0.8171206, y: 0.8171206, z: 0.8171206}
+  m_LocalScale: {x: 0.475, y: 0.475, z: 0.475}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 7778795001631746485}
@@ -112,7 +112,7 @@ Transform:
   m_GameObject: {fileID: 8575373373326646175}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0, y: -1.0259999, z: -0}
+  m_LocalPosition: {x: 0.000016331673, y: -1.4274534, z: 0.102376096}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -129,6 +129,22 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 7778795001631746485}
     m_Modifications:
+    - target: {fileID: 1543596946126325193, guid: 2ead37003ea7e6d4085e33731805a110, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3690916472571739785, guid: 2ead37003ea7e6d4085e33731805a110, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5449083159686743355, guid: 2ead37003ea7e6d4085e33731805a110, type: 3}
+      propertyPath: m_RenderAlignment
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 5449083159686743355, guid: 2ead37003ea7e6d4085e33731805a110, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: bbc288f4e9a15d4468f95189aaa11773, type: 2}
     - target: {fileID: 5627696518775099638, guid: 2ead37003ea7e6d4085e33731805a110, type: 3}
       propertyPath: m_Name
       value: Portal01_FadeOut
@@ -177,6 +193,10 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 9142226282973958995, guid: 2ead37003ea7e6d4085e33731805a110, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -204,6 +224,50 @@ PrefabInstance:
       propertyPath: m_IsActive
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 1139635808399103096, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: InitialModule.startSize.scalar
+      value: 1.5
+      objectReference: {fileID: 0}
+    - target: {fileID: 1139635808399103096, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.a
+      value: 0.12
+      objectReference: {fileID: 0}
+    - target: {fileID: 1139635808399103096, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.b
+      value: 0.4
+      objectReference: {fileID: 0}
+    - target: {fileID: 1139635808399103096, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.g
+      value: 0.1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1139635808399103096, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.r
+      value: 0.22
+      objectReference: {fileID: 0}
+    - target: {fileID: 1440042626711243158, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1543596946126325193, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3690916472571739785, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5432411146446436166, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5449083159686743355, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_RenderAlignment
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 5449083159686743355, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: bbc288f4e9a15d4468f95189aaa11773, type: 2}
     - target: {fileID: 5627696518775099638, guid: 510daf3d9010438458d870be7241b402, type: 3}
       propertyPath: m_Name
       value: Portal01_FadeIn
@@ -252,6 +316,14 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 9142226282973958995, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9180928048383768135, guid: 510daf3d9010438458d870be7241b402, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -275,6 +347,62 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 7778795001631746485}
     m_Modifications:
+    - target: {fileID: 325300240534476634, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startSize.scalar
+      value: 1.5
+      objectReference: {fileID: 0}
+    - target: {fileID: 325300240534476634, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.a
+      value: 0.12
+      objectReference: {fileID: 0}
+    - target: {fileID: 325300240534476634, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.b
+      value: 0.4
+      objectReference: {fileID: 0}
+    - target: {fileID: 325300240534476634, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.g
+      value: 0.1
+      objectReference: {fileID: 0}
+    - target: {fileID: 325300240534476634, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.r
+      value: 0.22
+      objectReference: {fileID: 0}
+    - target: {fileID: 1543596946126325193, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2980630969543043482, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startSize.scalar
+      value: 1.5
+      objectReference: {fileID: 0}
+    - target: {fileID: 2980630969543043482, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.a
+      value: 0.12
+      objectReference: {fileID: 0}
+    - target: {fileID: 2980630969543043482, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.b
+      value: 0.4
+      objectReference: {fileID: 0}
+    - target: {fileID: 2980630969543043482, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.g
+      value: 0.1
+      objectReference: {fileID: 0}
+    - target: {fileID: 2980630969543043482, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: InitialModule.startColor.maxColor.r
+      value: 0.22
+      objectReference: {fileID: 0}
+    - target: {fileID: 3690916472571739785, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5449083159686743355, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: m_RenderAlignment
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 5449083159686743355, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: bbc288f4e9a15d4468f95189aaa11773, type: 2}
     - target: {fileID: 5627696518775099638, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
       propertyPath: m_Name
       value: Portal01_Loop
@@ -321,6 +449,10 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8964859838461161948, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9142226282973958995, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+      propertyPath: m_IsActive
       value: 0
       objectReference: {fileID: 0}
     m_RemovedComponents: []
