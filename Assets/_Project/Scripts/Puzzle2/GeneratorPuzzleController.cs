@@ -5,7 +5,7 @@ using Meta.XR.MRUtilityKit;
 
 /// <summary>
 /// Cycle 2 — purple phase generator in Room_Laboratory_2. Orchestrates: sector gate (after 1/3),
-/// purple Reality task (three MR traces through the shared RealityShiftController), reflector
+/// purple Reality task (three branching symbol choices through the shared RealityShiftController), reflector
 /// tuning, generator completion, materialization and the hand-over to the purple shard sequence.
 /// Lives outside LabRoot so it keeps running while the laboratory is dissolved.
 /// No static state: Stop→Play / scene reload restores the initial state.
@@ -277,29 +277,36 @@ public sealed class GeneratorPuzzleController : MonoBehaviour, IRealityPhase
         || (shard && shard.CriticalActive) || (portal && portal.PurpleRegistered && !portal.PurpleSettled);
     public bool Ready => traces && traces.Spawned;
     public bool CanReturn => traces && traces.Complete;
-    public string ReturnBlockedReason => "Сначала считайте все три фазовых следа.";
+    public string ReturnBlockedReason => "Сначала восстановите все три участка фазового маршрута.";
     public string Feedback => traces ? traces.Feedback : "";
     public void BeginReality(Transform eye) { if (beam) beam.Hide(); }
     public bool PlaceInRoom(MRUKRoom room, Transform eye)
     {
         if (!traces || traces.Spawned) return traces && traces.Spawned;
-        if (!PhaseTracePlacement.TryPlace(room, eye, eye.forward, out var poses)) { Debug.Log("[Puzzle2] Trace placement failed: " + PhaseTracePlacement.LastPlacement); return false; }
-        traces.Spawn(poses); Debug.Log("[Puzzle2] Traces placed: " + PhaseTracePlacement.LastPlacement);
+        if (!PhaseTracePlacement.TryPlace(room, eye, eye.forward, out var hub, out var poses)) { Debug.Log("[Puzzle2] Route placement failed: " + PhaseTracePlacement.LastPlacement); return false; }
+        traces.Spawn(hub, poses, eye.position); LogComposition(eye, hub, "room");
         return true;
+    }
+
+    /// <summary>One log line per placement so the composition can be verified from a Quest log (logcat).</summary>
+    static void LogComposition(Transform eye, Pose hub, string source)
+    {
+        Debug.Log($"[Puzzle2] Branching route placed ({source}): {PhaseTracePlacement.LastPlacement}; hub {Vector3.Distance(eye.position, hub.position):F2} m from the head, " +
+            $"{hub.position.y - eye.position.y:+0.00;-0.00} m vs eye; text side toward the player");
     }
     public bool PlaceInDirection(MRUKRoom room, Transform eye, Vector3 direction)
     {
         if (!traces || traces.Spawned) return traces && traces.Spawned;
-        if (!PhaseTracePlacement.TryDirection(room, eye, direction, out var poses)) return false;
-        traces.Spawn(poses); return true;
+        if (!PhaseTracePlacement.TryDirection(room, eye, direction, out var hub, out var poses)) return false;
+        traces.Spawn(hub, poses, eye.position); LogComposition(eye, hub, "look direction"); return true;
     }
     public void PlaceEditorPreview(Transform eye)
     {
         if (!traces) return;
         if (!traces.Spawned)
         {
-            var poses = PhaseTracePlacement.EditorPoses(eye, out var f, out var floor);
-            traces.Spawn(poses); traces.EditorCreateTestWalls(eye, f, floor);
+            var poses = PhaseTracePlacement.EditorPoses(eye, out var hub, out var f, out var floor);
+            traces.Spawn(hub, poses, eye.position); traces.EditorCreateTestWalls(eye, f, floor); LogComposition(eye, hub, "Editor preview");
         }
         else traces.SetVisible(true);
     }

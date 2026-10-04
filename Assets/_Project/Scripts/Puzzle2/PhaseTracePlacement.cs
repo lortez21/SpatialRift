@@ -3,35 +3,102 @@ using UnityEngine;
 using Meta.XR.MRUtilityKit;
 
 /// <summary>
-/// Places the three purple MR traces on measured walls (MRUK). Reuses the blue placement rules
-/// (aperture, furniture volume, visibility, wall inset) through PhaseRoomPlacement. Never moves
-/// MRUK anchors, the room or the XR Origin. Always returns three distinct, separated poses or fails.
+/// Places the purple route hub and five reusable candidate slots.
+/// Composition rules (04.10.2026 visual fix):
+/// • hub 1.25–1.45 m from the head, centre at eye level up to +0.10 m (never down between the hands);
+/// • every candidate ≥ 18° from the eye→hub direction and ≥ 14° away from it in azimuth, so nothing sits
+///   behind, above or below the hub (its text and progress indicators);
+/// • candidates ≥ 16° apart from each other (and ≥ 0.58 m), all inside the ±80° front sector.
+/// Wall candidates avoid apertures and scene volumes. If measured walls cannot provide five slots that
+/// satisfy these rules, a front-facing floating composition with the same rules is used.
+/// This class never moves MRUK anchors, the room, the camera or the XR Origin.
 /// </summary>
 public static class PhaseTracePlacement
 {
+    public const int SlotCount = 5;
     public const float TraceRadius = .18f;
-    public const float MinimumSeparation = .9f;
+    public const float MinimumSeparation = .58f;
+    public const float MaximumAzimuth = 80f;
+    /// <summary>Minimum angle between the eye→hub and eye→candidate directions.</summary>
+    public const float MinimumHubAngle = 18f;
+    /// <summary>Minimum azimuth gap to the hub (keeps candidates out of the hub's text/indicator column).</summary>
+    public const float MinimumHubAzimuthGap = 14f;
+    /// <summary>Minimum angle between two candidate directions as seen from the eye.</summary>
+    public const float MinimumCandidateAngle = 16f;
+    /// <summary>Hub distances (head → hub centre) tried in order; was 1.1 / 0.9 / 1.3 m.</summary>
+    public static readonly float[] HubDistances = { 1.35f, 1.25f, 1.45f };
+    /// <summary>Hub centre height relative to the eye; was −0.08 / −0.22 / +0.06 m.</summary>
+    public static readonly float[] HubRaise = { .04f, 0f, .08f };
+    const float HubClearRadius = .27f;
     const float EdgeMargin = .30f;
-    static readonly float[] PrimaryHeights = { 1.35f, 1.25f, 1.45f, 1.2f, 1.5f };
-    static readonly float[] FallbackHeights = { 1.1f, 1.6f, 1.0f, 1.7f, 1.8f };
-    static readonly float[] Fractions = { .5f, .32f, .68f, .18f, .82f };
+    static readonly float[] PrimaryHeights = { 1.18f, 1.38f, 1.58f, 1.28f, 1.48f };
+    static readonly float[] FallbackHeights = { 1.02f, 1.22f, 1.42f, 1.62f, 1.78f };
+    static readonly float[] Fractions = { .5f, .28f, .72f, .14f, .86f, .4f, .6f };
+    // Front composition (fallback and Editor): slot 0 far left, 1–4 near the centre so that the first
+    // round (slots 1, 2, 4) is visible from the start pose without turning.
+    static readonly float[] FrontYaw = { -58f, -38f, -19f, 19f, 38f };
+    static readonly float[] FrontHeights = { 1.40f, 1.22f, 1.46f, 1.30f, 1.34f };
     public static string LastPlacement { get; private set; } = "No placement";
     public static int LastDistinctWalls { get; private set; }
 
-    struct Candidate { public MRUKAnchor wall; public Pose pose; public float score; public float azimuth; }
-
-    public static bool TryPlace(MRUKRoom room, Transform eye, Vector3 forward, out Pose[] poses)
+    struct Candidate
     {
-        poses = null; LastDistinctWalls = 0;
-        if (!PhaseRoomPlacement.HasRoom(room, eye)) { LastPlacement = "Missing room / player outside room"; return false; }
-        forward = PhaseRoomPlacement.Horizontal(forward);
-        if (TryWalls(room, eye, forward, PrimaryHeights, 1.19f, 1.51f, out poses)) { LastPlacement = "Walls, 1.2–1.5 m; distinct walls " + LastDistinctWalls; return true; }
-        if (TryWalls(room, eye, forward, FallbackHeights, .99f, 1.81f, out poses)) { LastPlacement = "Walls, fallback 1.0–1.8 m; distinct walls " + LastDistinctWalls; return true; }
-        if (TryFront(room, eye, forward, out poses)) { LastPlacement = "Safe front composition (insufficient free walls)"; return true; }
-        LastPlacement = "No safe composition"; return false;
+        public MRUKAnchor wall;
+        public Pose pose;
+        public float score;
+        public float azimuth;
     }
 
-    static bool TryWalls(MRUKRoom room, Transform eye, Vector3 forward, float[] heights, float minH, float maxH, out Pose[] poses)
+    public static bool TryPlace(MRUKRoom room, Transform eye, Vector3 forward, out Pose hub, out Pose[] slots)
+    {
+        hub = default; slots = null; LastDistinctWalls = 0;
+        if (!PhaseRoomPlacement.HasRoom(room, eye)) { LastPlacement = "Missing room / player outside room"; return false; }
+        forward = PhaseRoomPlacement.Horizontal(forward);
+        if (!TryHub(room, eye, forward, out hub)) { LastPlacement = "No safe central hub position"; return false; }
+        if (TryWalls(room, eye, forward, hub.position, PrimaryHeights, 1.0f, 1.7f, out slots))
+        { LastPlacement = "Five front wall slots, 1.0–1.7 m; distinct walls " + LastDistinctWalls; return true; }
+        if (TryWalls(room, eye, forward, hub.position, FallbackHeights, .92f, 1.84f, out slots))
+        { LastPlacement = "Five front wall slots, fallback .9–1.85 m; distinct walls " + LastDistinctWalls; return true; }
+        if (TryFront(room, eye, forward, hub.position, out slots))
+        { LastPlacement = "Safe front five-slot composition (insufficient free walls)"; return true; }
+        LastPlacement = "No safe five-slot composition"; return false;
+    }
+
+    static bool TryHub(MRUKRoom room, Transform eye, Vector3 forward, out Pose hub)
+    {
+        hub = default;
+        foreach (float distance in HubDistances)
+            foreach (float raise in HubRaise)
+            {
+                var point = eye.position + forward * distance + Vector3.up * raise;
+                if (!room.IsPositionInRoom(point) || !PhaseRoomPlacement.FreeClear(room, eye.position, point, HubClearRadius)) continue;
+                hub = HubPose(eye.position, point);
+                return true;
+            }
+        return false;
+    }
+
+    /// <summary>The hub's forward axis points at the player's eye (horizontal). PhaseTraceNetwork turns
+    /// its text, target symbol and indicators 180° around local Y so they read from that side.</summary>
+    public static Pose HubPose(Vector3 eye, Vector3 point) =>
+        new Pose(point, Quaternion.LookRotation(PhaseRoomPlacement.Horizontal(eye - point), Vector3.up));
+
+    /// <summary>Angle between the eye→hub and eye→point directions.</summary>
+    public static float HubAngle(Vector3 eye, Vector3 hub, Vector3 point) => Vector3.Angle(hub - eye, point - eye);
+
+    /// <summary>Absolute azimuth difference between the eye→hub and eye→point directions.</summary>
+    public static float HubAzimuthGap(Vector3 eye, Vector3 hub, Vector3 point) =>
+        Mathf.Abs(Vector3.SignedAngle(PhaseRoomPlacement.Horizontal(hub - eye), PhaseRoomPlacement.Horizontal(point - eye), Vector3.up));
+
+    /// <summary>True when the point keeps the required angular distance from the hub.</summary>
+    public static bool ClearOfHub(Vector3 eye, Vector3 hub, Vector3 point) =>
+        HubAngle(eye, hub, point) >= MinimumHubAngle && HubAzimuthGap(eye, hub, point) >= MinimumHubAzimuthGap;
+
+    /// <summary>True when two candidate points are far enough apart in space and in view angle.</summary>
+    public static bool Separated(Vector3 eye, Vector3 a, Vector3 b, float extraDistance = 0) =>
+        Vector3.Distance(a, b) >= MinimumSeparation + extraDistance && Vector3.Angle(a - eye, b - eye) >= MinimumCandidateAngle;
+
+    static bool TryWalls(MRUKRoom room, Transform eye, Vector3 forward, Vector3 hub, float[] heights, float minH, float maxH, out Pose[] poses)
     {
         poses = null;
         var list = new List<Candidate>();
@@ -55,39 +122,42 @@ public static class PhaseTracePlacement
                     if (!Safe(room, eye.position, wall, pose, minH, maxH)) continue;
                     var flat = PhaseRoomPlacement.Horizontal(pose.position - eye.position);
                     float azimuth = Vector3.SignedAngle(forward, flat, Vector3.up);
-                    if (Mathf.Abs(azimuth) > 125f) continue; // never behind the player
+                    if (Mathf.Abs(azimuth) > MaximumAzimuth) continue;
                     float distance = Vector3.Distance(eye.position, pose.position);
                     if (distance < 1f || distance > 4.6f) continue;
-                    float score = Mathf.Abs(azimuth) / 180f + Mathf.Abs(height - 1.35f) * .6f + Mathf.Abs(distance - 2.2f) * .08f;
+                    if (!ClearOfHub(eye.position, hub, pose.position)) continue;
+                    float score = Mathf.Abs(azimuth) / 150f + Mathf.Abs(height - 1.38f) * .38f + Mathf.Abs(distance - 2.2f) * .08f;
                     list.Add(new Candidate { wall = wall, pose = pose, score = score, azimuth = azimuth });
                 }
         }
+
         list.Sort((a, b) => a.score.CompareTo(b.score));
-        var chosen = new List<Candidate>(3);
-        // Prefer three different walls, then allow a shared wall with wider spacing.
-        foreach (bool distinctWalls in new[] { true, false })
+        var chosen = new List<Candidate>(SlotCount);
+        foreach (var c in list)
         {
-            chosen.Clear();
-            foreach (var c in list)
-            {
-                bool ok = true;
-                foreach (var other in chosen)
-                    if ((distinctWalls && other.wall == c.wall) || Vector3.Distance(other.pose.position, c.pose.position) < (other.wall == c.wall ? 1.05f : MinimumSeparation)) { ok = false; break; }
-                if (!ok) continue;
-                chosen.Add(c); if (chosen.Count == 3) break;
-            }
-            if (chosen.Count == 3) break;
+            bool ok = true;
+            foreach (var other in chosen)
+                if (!Separated(eye.position, other.pose.position, c.pose.position, other.wall == c.wall ? .10f : 0)) { ok = false; break; }
+            if (!ok) continue;
+            chosen.Add(c);
+            if (chosen.Count == SlotCount) break;
         }
-        if (chosen.Count < 3) return false;
-        chosen.Sort((a, b) => a.azimuth.CompareTo(b.azimuth)); // left → right reading order
+        if (chosen.Count < SlotCount) return false;
+
+        chosen.Sort((a, b) =>
+        {
+            int az = a.azimuth.CompareTo(b.azimuth);
+            return az != 0 ? az : a.pose.position.y.CompareTo(b.pose.position.y);
+        });
         var distinct = new HashSet<MRUKAnchor>();
         foreach (var c in chosen) distinct.Add(c.wall);
         LastDistinctWalls = distinct.Count;
-        poses = new[] { chosen[0].pose, chosen[1].pose, chosen[2].pose };
+        poses = new Pose[SlotCount];
+        for (int i = 0; i < SlotCount; i++) poses[i] = chosen[i].pose;
         return true;
     }
 
-    /// <summary>Same tests as the blue wall sensors, with a configurable floor-relative height band.</summary>
+    /// <summary>Same safety tests as the blue wall sensors, with a floor-relative height band.</summary>
     public static bool Safe(MRUKRoom room, Vector3 eye, MRUKAnchor wall, Pose pose, float minH, float maxH)
     {
         if (!room || !wall || !wall.PlaneRect.HasValue) return false;
@@ -108,55 +178,67 @@ public static class PhaseTracePlacement
         return true;
     }
 
-    static bool TryFront(MRUKRoom room, Transform eye, Vector3 forward, out Pose[] poses)
+    static bool TryFront(MRUKRoom room, Transform eye, Vector3 forward, Vector3 hub, out Pose[] poses)
     {
         poses = null;
-        foreach (float yaw in new[] { 0f, -35f, 35f, -70f, 70f })
+        foreach (float distance in new[] { 1.9f, 1.7f, 2.2f })
         {
-            var f = Quaternion.Euler(0, yaw, 0) * forward;
-            var right = Vector3.Cross(Vector3.up, f);
-            foreach (float distance in new[] { 1.7f, 1.4f, 1.15f })
+            var result = new Pose[SlotCount]; bool ok = true;
+            for (int i = 0; i < SlotCount && ok; i++)
             {
-                var center = eye.position + f * distance;
-                if (!PhaseRoomPlacement.TryGetFloorHeight(room, center, out float floor)) continue;
-                center.y = floor + 1.3f;
-                var result = new Pose[3]; bool ok = true;
-                for (int i = 0; i < 3; i++)
-                {
-                    var p = center + right * ((i - 1) * .95f) + Vector3.up * (i == 1 ? .12f : 0f);
-                    if (!PhaseRoomPlacement.FreeClear(room, eye.position, p, TraceRadius + .02f)) { ok = false; break; }
-                    result[i] = new Pose(p, Quaternion.LookRotation(PhaseRoomPlacement.Horizontal(eye.position - p), Vector3.up));
-                }
-                if (!ok) continue;
-                poses = result; return true;
+                var direction = Quaternion.Euler(0, FrontYaw[i], 0) * forward;
+                var p = eye.position + direction * distance;
+                if (!PhaseRoomPlacement.TryGetFloorHeight(room, p, out float floor)) { ok = false; break; }
+                p.y = floor + FrontHeights[i];
+                if (!PhaseRoomPlacement.FreeClear(room, eye.position, p, TraceRadius + .02f) || !ClearOfHub(eye.position, hub, p)) { ok = false; break; }
+                for (int j = 0; j < i; j++) if (!Separated(eye.position, result[j].position, p)) { ok = false; break; }
+                result[i] = new Pose(p, Quaternion.LookRotation(PhaseRoomPlacement.Horizontal(eye.position - p), Vector3.up));
             }
+            if (!ok) continue;
+            poses = result; LastDistinctWalls = 0; return true;
         }
         return false;
     }
 
-    public static bool TryDirection(MRUKRoom room, Transform eye, Vector3 direction, out Pose[] poses)
+    public static bool TryDirection(MRUKRoom room, Transform eye, Vector3 direction, out Pose hub, out Pose[] poses)
     {
-        poses = null;
+        hub = default; poses = null;
         if (!PhaseRoomPlacement.HasRoom(room, eye)) { LastPlacement = "Missing room / player outside room"; return false; }
-        if (TryFront(room, eye, PhaseRoomPlacement.Horizontal(direction), out poses)) { LastPlacement = "Look-direction composition"; return true; }
+        var forward = PhaseRoomPlacement.Horizontal(direction);
+        if (!TryHub(room, eye, forward, out hub)) { LastPlacement = "Look-direction hub rejected"; return false; }
+        if (TryFront(room, eye, forward, hub.position, out poses)) { LastPlacement = "Look-direction five-slot composition"; return true; }
         LastPlacement = "Look direction rejected"; return false;
     }
 
-    /// <summary>Editor simulator stand-in: three virtual walls (left / front / right) around the player.</summary>
-    public static Pose[] EditorPoses(Transform eye, out Vector3 forward, out Vector3 floor)
+    /// <summary>Editor stand-in layout: the front composition projected onto the Editor-only test walls
+    /// (front wall 2.43 m ahead, side walls 2.23 m left/right; see PhaseTraceNetwork.EditorCreateTestWalls).</summary>
+    public static Pose[] EditorPoses(Transform eye, out Pose hub, out Vector3 forward, out Vector3 floor)
     {
         forward = PhaseRoomPlacement.Horizontal(eye.forward);
         var right = Vector3.Cross(Vector3.up, forward);
         floor = eye.position - Vector3.up * 1.65f;
-        float y = floor.y + 1.35f;
-        Vector3 At(Vector3 p) { p.y = y; return p; }
-        LastPlacement = "Editor test walls (left / front / right)"; LastDistinctWalls = 3;
-        return new[]
+        hub = HubPose(eye.position, eye.position + forward * HubDistances[0] + Vector3.up * HubRaise[0]);
+        const float front = 2.38f, side = 2.18f, usableFront = side - EdgeMargin;
+        var poses = new Pose[SlotCount];
+        for (int i = 0; i < SlotCount; i++)
         {
-            new Pose(At(eye.position - right * 2.18f + forward * .9f), Quaternion.LookRotation(right, Vector3.up)),
-            new Pose(At(eye.position + forward * 2.38f - right * .2f), Quaternion.LookRotation(-forward, Vector3.up)),
-            new Pose(At(eye.position + right * 2.18f + forward * .7f), Quaternion.LookRotation(-right, Vector3.up))
-        };
+            float tan = Mathf.Tan(FrontYaw[i] * Mathf.Deg2Rad);
+            Vector3 p; Quaternion facing;
+            if (Mathf.Abs(front * tan) <= usableFront)
+            { p = eye.position + forward * front + right * (front * tan); facing = Quaternion.LookRotation(-forward, Vector3.up); }
+            else
+            {
+                float s = Mathf.Sign(tan);
+                p = eye.position + right * (s * side) + forward * (side / Mathf.Abs(tan));
+                facing = Quaternion.LookRotation(-s * right, Vector3.up);
+            }
+            p.y = floor.y + FrontHeights[i];
+            poses[i] = new Pose(p, facing);
+        }
+        LastPlacement = "Editor test walls (front composition: hub " + HubDistances[0].ToString("F2") + " m, five slots at " +
+            string.Join("/", System.Array.ConvertAll(FrontYaw, y => y.ToString("F0"))) + "°)";
+        LastDistinctWalls = 3;
+        return poses;
     }
 
     static string Key(MRUKAnchor a) => a ? a.Anchor.Uuid.ToString("N") : "none";

@@ -64,7 +64,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
     {
         Application.logMessageReceived += OnLog;
     }
-    void OnDestroy() { Application.logMessageReceived -= OnLog; RestoreRig(); }
+    void OnDestroy() { Application.logMessageReceived -= OnLog; ReleaseControllers(); RestoreRig(); if (measure) Destroy(measure.gameObject); }
     void OnLog(string m, string s, LogType t)
     {
         if (t == LogType.Error || t == LogType.Exception || t == LogType.Assert)
@@ -172,6 +172,243 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         finally { cam.targetTexture = null; RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt); Destroy(go); }
     }
 
+    /// <summary>Screenshot from the player's actual eye: the Main Camera's current world pose and field of
+    /// view, unchanged. The QA camera is only a render target copy; nothing is moved for the picture.</summary>
+    IEnumerator ShotEye(string name)
+    {
+        if (!captureShots) yield break;
+        yield return new WaitForEndOfFrame();
+        var dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "AuditBackups", "20261003-Puzzle2-Purple", "Screenshots"));
+        Directory.CreateDirectory(dir);
+        var go = new GameObject("EditorOnly_QAEyeShot") { hideFlags = HideFlags.HideAndDontSave };
+        var cam = go.AddComponent<Camera>(); cam.enabled = false;
+        cam.CopyFrom(eye); cam.aspect = 16f / 9f;
+        // Same URP renderer/settings as the Main Camera (hands and MR layers are drawn by its renderer).
+        var srcData = eye.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+        if (srcData)
+        {
+            var dstData = go.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            if (!dstData) dstData = go.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            UnityEditor.EditorJsonUtility.FromJsonOverwrite(UnityEditor.EditorJsonUtility.ToJson(srcData), dstData);
+        }
+        cam.transform.SetPositionAndRotation(eye.transform.position, eye.transform.rotation);
+        bool realityLayer = reality.Layer != RealityShiftController.RealityLayer.Laboratory;
+        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = realityLayer ? new Color(.035f, .055f, .068f) : new Color(.02f, .02f, .03f);
+        var rt = RenderTexture.GetTemporary(1280, 720, 24, RenderTextureFormat.ARGB32);
+        var prev = RenderTexture.active;
+        try
+        {
+            cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt;
+            var tex = new Texture2D(1280, 720, TextureFormat.RGB24, false); tex.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0); tex.Apply();
+            var file = System.IO.Path.Combine(dir, runLabel + "_" + name + ".png"); File.WriteAllBytes(file, tex.EncodeToPNG()); Destroy(tex);
+            Note($"screenshot (player eye {eye.transform.position.ToString("F3")}, fov {eye.fieldOfView:F1}°) " + file);
+        }
+        finally { cam.targetTexture = null; RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt); Destroy(go); }
+    }
+
+    // ---------- purple Reality composition (measured from the real eye pose) ----------
+    Camera measure;
+    Camera Measure()
+    {
+        if (!measure)
+        {
+            var go = new GameObject("EditorOnly_QAMeasureCamera") { hideFlags = HideFlags.HideAndDontSave };
+            measure = go.AddComponent<Camera>(); measure.enabled = false;
+        }
+        measure.fieldOfView = eye.fieldOfView; measure.aspect = 16f / 9f; measure.nearClipPlane = .02f; measure.farClipPlane = 60;
+        measure.transform.SetPositionAndRotation(eye.transform.position, eye.transform.rotation);
+        return measure;
+    }
+    Rect ViewRect(IEnumerable<Vector3> world)
+    {
+        var cam = Measure(); float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        foreach (var w in world)
+        {
+            var v = cam.WorldToViewportPoint(w); if (v.z <= 0) continue;
+            x0 = Mathf.Min(x0, v.x); y0 = Mathf.Min(y0, v.y); x1 = Mathf.Max(x1, v.x); y1 = Mathf.Max(y1, v.y);
+        }
+        return x0 > x1 ? Rect.zero : Rect.MinMaxRect(x0, y0, x1, y1);
+    }
+    static IEnumerable<Vector3> PlaneCorners(Transform t, Vector3 localCenter, float halfX, float halfY)
+    {
+        yield return t.TransformPoint(localCenter + new Vector3(-halfX, -halfY, 0)); yield return t.TransformPoint(localCenter + new Vector3(halfX, -halfY, 0));
+        yield return t.TransformPoint(localCenter + new Vector3(halfX, halfY, 0)); yield return t.TransformPoint(localCenter + new Vector3(-halfX, halfY, 0));
+    }
+    Rect TextRect(TMPro.TextMeshPro text)
+    {
+        text.ForceMeshUpdate(); var b = text.textBounds;
+        return ViewRect(PlaneCorners(text.transform, b.center, Mathf.Max(.005f, b.extents.x), Mathf.Max(.005f, b.extents.y)));
+    }
+    static IEnumerable<Vector3> BoundsCorners(Bounds b)
+    {
+        for (int i = 0; i < 8; i++) yield return b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+    }
+    static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+    static string R(Rect r) => $"[{r.xMin:F3}..{r.xMax:F3} × {r.yMin:F3}..{r.yMax:F3}]";
+    /// <summary>TextMeshPro and PhaseGlyphs read correctly when their +Z points away from the viewer
+    /// (dot &gt; 0); a negative dot is the mirrored back side. minDot also limits obliqueness.</summary>
+    static bool Readable(Transform t, Vector3 eyePos, float minDot = .9f) =>
+        t && Vector3.Dot(t.forward, (t.position - eyePos).normalized) > minDot && t.lossyScale.x > 0 && t.lossyScale.y > 0 && t.lossyScale.z > 0;
+    int[] ActiveCandidates() => Enumerable.Range(0, PhaseTraceNetwork.SlotCount).Where(traces.IsCandidateSlot).ToArray();
+
+    Rect lastHubRect; Rect[] lastKeepOut;
+    readonly Dictionary<Transform, (TrackedPoseDriver driver, bool was)> heldControllers = new Dictionary<Transform, (TrackedPoseDriver, bool)>();
+
+    /// <summary>Puts both controllers in a head-relative pose (the QA moves the head without the simulator,
+    /// which would otherwise leave the simulated hands behind the camera). Offsets: lateral, down, forward (m).</summary>
+    IEnumerator HoldControllers(float lateral, float down, float forward)
+    {
+        var e = eye.transform; var fwd = PhaseRoomPlacement.Horizontal(e.forward); var right = Vector3.Cross(Vector3.up, fwd);
+        foreach (var side in new[] { -1, 1 })
+        {
+            var ctrl = origin.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == (side < 0 ? "Left Controller" : "Right Controller"));
+            if (!ctrl) continue;
+            var driver = ctrl.GetComponent<TrackedPoseDriver>();
+            if (driver && !heldControllers.ContainsKey(ctrl)) heldControllers[ctrl] = (driver, driver.enabled);
+            if (driver) driver.enabled = false;
+            var pos = e.position + right * (side * lateral) - Vector3.up * down + fwd * forward;
+            ctrl.SetPositionAndRotation(pos, Quaternion.LookRotation(e.position + fwd * 2f - Vector3.up * .35f - pos, Vector3.up));
+        }
+        yield return null; yield return null;
+    }
+    void ReleaseControllers()
+    {
+        foreach (var kv in heldControllers) if (kv.Value.driver) kv.Value.driver.enabled = kv.Value.was;
+        heldControllers.Clear();
+    }
+
+    /// <summary>Hand models (meshes within 0.6 m of the controller; rays excluded), approximated by a sphere
+    /// around their bounds, must not cover the hub, its text or indicators in the start view.</summary>
+    bool HandsClear(string label, bool record)
+    {
+        bool clear = true; var cam = Measure();
+        foreach (var side in new[] { "Left Controller", "Right Controller" })
+        {
+            var ctrl = origin.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == side);
+            var rends = ctrl ? ctrl.GetComponentsInChildren<Renderer>().Where(r => r.enabled && r.gameObject.activeInHierarchy && !(r is LineRenderer) && !(r is TrailRenderer) && !(r is ParticleSystemRenderer)
+                && Vector3.Distance(r.bounds.center, ctrl.position) < .6f).ToArray() : new Renderer[0];
+            if (record) Check(rends.Length > 0, label + ": " + side + " hand model present");
+            if (rends.Length == 0) { clear = false; continue; }
+            var b = rends[0].bounds; foreach (var r in rends) b.Encapsulate(r.bounds);
+            // The simulator shows only the pinch pointer, so a physical hand proxy (sphere r 0.10 m around the
+            // grip: ~19 cm hand length) is used when the rendered model is smaller than a hand.
+            float radius = Mathf.Max(.10f, b.extents.magnitude * .75f);
+            b.center = Vector3.Lerp(ctrl.position, b.center, .5f);
+            Rect hand = ViewRect(new[] { b.center - cam.transform.right * radius - cam.transform.up * radius, b.center + cam.transform.right * radius + cam.transform.up * radius });
+            bool ok = !hand.Overlaps(lastHubRect);
+            clear &= ok;
+            Note($"{label}: {side} hand ≈ sphere r {radius:F2} m at {Vector3.Distance(b.center, eye.transform.position):F2} m, view rect {R(hand)} vs hub {R(lastHubRect)} → {(ok ? "clear" : "OVERLAPS")}");
+        }
+        bool above = traces.HubRoot.position.y > origin.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Left Controller" || t.name == "Right Controller").Select(t => t.position.y).DefaultIfEmpty(0).Max() + .05f;
+        if (record)
+        {
+            Check(clear, label + ": neither hand covers the hub, its text or indicators");
+            Check(above, label + ": hub centre above both controllers (not between the hands)");
+        }
+        return clear && above;
+    }
+
+    /// <summary>Text side, hub distance/height/size, candidate separation, line routing.</summary>
+    void CheckComposition(string label, bool startPose)
+    {
+        var e = eye.transform.position; var hub = traces.HubRoot; var face = traces.HubFace;
+        var cam = Measure();
+        // Text and symbols face the player (TextMeshPro / PhaseGlyphs read from their −Z side).
+        float titleDot = Vector3.Dot(traces.HubTitle.transform.forward, (traces.HubTitle.transform.position - e).normalized);
+        float statusDot = Vector3.Dot(traces.HubStatus.transform.forward, (traces.HubStatus.transform.position - e).normalized);
+        Note($"{label}: title facing dot {titleDot:F3}, status facing dot {statusDot:F3} (>0 = readable side toward the eye, <0 = mirrored)");
+        Check(Readable(traces.HubTitle.transform, e) && Readable(traces.HubStatus.transform, e), label + ": «ФАЗОВЫЙ УЗЕЛ» and the status line face the player's eye (not mirrored)");
+        Check(Readable(traces.TargetGlyphRoot(traces.ExpectedGlyph < 0 ? 0 : traces.ExpectedGlyph), e) && ActiveCandidates().All(i => Readable(traces.CandidateGlyphRoot(i), e, .3f)),
+            label + ": target symbol and candidate symbols use the same, non-mirrored orientation");
+        if (startPose)
+        {
+            float d = Vector3.Distance(e, hub.position), dy = hub.position.y - e.y;
+            Note($"{label}: hub distance {d:F3} m, centre {dy:+0.000;-0.000} m vs eye, frame diameter {traces.FrameDiameter:F3} m");
+            Check(d >= 1.25f && d <= 1.45f, label + ": hub 1.25–1.45 m from the head (" + d.ToString("F2") + " m)");
+            Check(dy >= -.005f && dy <= .10f, label + ": hub centre at eye level … +0.10 m (" + dy.ToString("F3") + " m)");
+            Check(traces.FrameDiameter >= .35f && traces.FrameDiameter <= .45f, label + ": frame visual diameter 0.35–0.45 m (" + traces.FrameDiameter.ToString("F3") + " m)");
+            Check(traces.LinkLine(0).widthMultiplier >= traces.BranchLine(0).widthMultiplier * 2f, "restored route sections are thicker than unstable branches");
+        }
+        // Screen layout of the hub (16:9 view with the Main Camera's FOV from the real eye pose).
+        Rect frame = ViewRect(PlaneCorners(hub, Vector3.zero, PhaseTraceNetwork.FrameRadius, PhaseTraceNetwork.FrameRadius));
+        Rect title = TextRect(traces.HubTitle), status = TextRect(traces.HubStatus);
+        Rect progress = ViewRect(Enumerable.Range(0, PhaseTraceNetwork.TraceCount).SelectMany(i => PlaneCorners(traces.ProgressIndicator(i), Vector3.zero, .02f, .02f)));
+        Rect core = ViewRect(PlaneCorners(face, Vector3.zero, PhaseTraceNetwork.TargetGlyphSize + .015f, PhaseTraceNetwork.TargetGlyphSize + .015f));
+        Rect hubAll = Union(Union(frame, title), Union(status, progress));
+        Note($"{label}: view rects frame {R(frame)} title {R(title)} indicators {R(progress)} status {R(status)}");
+        Check(title.yMin > frame.yMax && progress.yMax < frame.yMin && status.yMax < progress.yMin, label + ": title above the frame; three indicators and the status line separately below it");
+        if (startPose)
+        {
+            Check(new Rect(0, 0, 1, 1).Contains(hubAll.min) && new Rect(0, 0, 1, 1).Contains(hubAll.max), label + ": whole hub (frame, text, indicators) inside the start view");
+        }
+        lastHubRect = hubAll; lastKeepOut = new[] { title, status, progress };
+        // Three active candidates.
+        var active = ActiveCandidates();
+        Check(active.Length == PhaseTraceNetwork.CandidatesPerRound, label + ": three active candidates");
+        var fwd = PhaseRoomPlacement.Horizontal(eye.transform.forward);
+        var rects = new Dictionary<int, Rect>();
+        foreach (int i in active)
+        {
+            var p = traces.TracePosition(i);
+            float hubAngle = PhaseTracePlacement.HubAngle(e, hub.position, p), gap = PhaseTracePlacement.HubAzimuthGap(e, hub.position, p);
+            float az = Vector3.SignedAngle(fwd, PhaseRoomPlacement.Horizontal(p - e), Vector3.up);
+            var slotT = traces.Target(i).transform;
+            rects[i] = ViewRect(PlaneCorners(slotT, Vector3.zero, PhaseTracePlacement.TraceRadius, PhaseTracePlacement.TraceRadius));
+            Note($"{label}: candidate slot {i} glyph {traces.SlotGlyph(i)} azimuth {az:F1}°, {hubAngle:F1}° from hub (azimuth gap {gap:F1}°), {Vector3.Distance(e, p):F2} m, view {R(rects[i])}");
+            Check(hubAngle >= PhaseTracePlacement.MinimumHubAngle && gap >= PhaseTracePlacement.MinimumHubAzimuthGap, $"{label}: candidate {i} ≥ 18° from the hub direction ({hubAngle:F1}°), not behind/above/below it");
+            Check(Mathf.Abs(az) <= PhaseTracePlacement.MaximumAzimuth, $"{label}: candidate {i} inside the ±80° front sector ({az:F1}°)");
+            Check(!rects[i].Overlaps(hubAll), $"{label}: candidate {i} does not overlap the hub, its text or indicators on screen");
+            if (startPose) Check(rects[i].xMin >= 0 && rects[i].xMax <= 1 && rects[i].yMin >= 0 && rects[i].yMax <= 1, $"{label}: candidate {i} visible from the start pose without turning");
+        }
+        for (int a = 0; a < active.Length; a++) for (int b = a + 1; b < active.Length; b++)
+            {
+                var pa = traces.TracePosition(active[a]); var pb = traces.TracePosition(active[b]);
+                float ang = Vector3.Angle(pa - e, pb - e);
+                Check(ang >= PhaseTracePlacement.MinimumCandidateAngle && !rects[active[a]].Overlaps(rects[active[b]]), $"{label}: candidates {active[a]} / {active[b]} separated ({ang:F1}° ≥ 16°, no screen overlap)");
+            }
+        // Lines: start outside the frame, never cross the title, status, indicators, core or target symbol.
+        var keepOut = new[] { title, status, progress, core };
+        int crossings = 0, drawn = 0;
+        for (int i = 0; i < PhaseTraceNetwork.SlotCount + PhaseTraceNetwork.TraceCount; i++)
+        {
+            var line = i < PhaseTraceNetwork.SlotCount ? traces.BranchLine(i) : traces.LinkLine(i - PhaseTraceNetwork.SlotCount);
+            if (!line || !line.enabled) continue; drawn++;
+            var start = line.GetPosition(0);
+            if (Vector3.Distance(Vector3.ProjectOnPlane(start - hub.position, hub.forward), Vector3.zero) < PhaseTraceNetwork.FrameRadius) crossings++;
+            for (int s = 0; s + 1 < line.positionCount; s++)
+                for (int k = 0; k <= 24; k++)
+                {
+                    var v = cam.WorldToViewportPoint(Vector3.Lerp(line.GetPosition(s), line.GetPosition(s + 1), k / 24f));
+                    if (v.z > 0 && keepOut.Any(r => r.Contains(new Vector2(v.x, v.y)))) { crossings++; s = line.positionCount; break; }
+                }
+        }
+        Check(drawn > 0 && crossings == 0, $"{label}: {drawn} branch/route lines start at the frame edge and avoid text, indicators, core and symbol");
+        // A line may end at its own trace but must not run over another active candidate.
+        int overOthers = 0;
+        for (int i = 0; i < PhaseTraceNetwork.SlotCount + PhaseTraceNetwork.TraceCount; i++)
+        {
+            var line = i < PhaseTraceNetwork.SlotCount ? traces.BranchLine(i) : traces.LinkLine(i - PhaseTraceNetwork.SlotCount);
+            if (!line || !line.enabled) continue;
+            int own = i < PhaseTraceNetwork.SlotCount ? i : traces.LockedSlot(i - PhaseTraceNetwork.SlotCount);
+            foreach (int j in active)
+            {
+                if (j == own) continue;
+                var r = rects[j]; bool hit = false;
+                for (int sgm = 0; sgm + 1 < line.positionCount && !hit; sgm++)
+                    for (int k = 0; k <= 24 && !hit; k++)
+                    {
+                        var v = cam.WorldToViewportPoint(Vector3.Lerp(line.GetPosition(sgm), line.GetPosition(sgm + 1), k / 24f));
+                        hit = v.z > 0 && r.Contains(new Vector2(v.x, v.y));
+                    }
+                if (hit) { overOthers++; Note($"{label}: line {line.name} crosses candidate {j}"); }
+            }
+        }
+        Check(overOthers == 0, label + ": no branch or route line runs over another active candidate");
+        Check(Enumerable.Range(0, PhaseTraceNetwork.SlotCount).All(i => traces.IsCandidateSlot(i) || !traces.BranchLine(i).enabled || traces.IsTraceVisible(i)),
+            label + ": no unstable branch left on a hidden or locked slot");
+        Check(Enumerable.Range(0, traces.Completed).All(traces.LinkVisible), label + ": every restored section still visible (" + traces.Completed + ")");
+    }
+
     // ---------- the run ----------
     IEnumerator All()
     {
@@ -197,7 +434,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         Check(gen.Fill == 0 && gen.presentation.ReceiverFill == 0, "receiver empty");
         Check(!materializer.projector.activeSelf && !materializer.hologram.activeSelf && !shard.gameObject.activeSelf, "projector off, no hologram, no physical purple shard");
         Check(!portal.PurpleRegistered && !portal.PurpleCrackVisible && !portal.PurpleSettled && portal.PurpleReaction.PlayCount == 0, "right socket inactive, Crack_Purple hidden");
-        Check(GameObject.Find("Purple phase traces (runtime)") == null && GameObject.Find("Purple shard flight presentation") == null, "no stale runtime objects");
+        Check(GameObject.Find("Purple branching route (runtime)") == null && GameObject.Find("Purple shard flight presentation") == null, "no stale runtime objects");
         Check(FindObjectsByType<RealityShiftController>(FindObjectsSortMode.None).Length == 1 && FindObjectsByType<XROrigin>(FindObjectsSortMode.None).Length == 1
             && FindObjectsByType<Meta.XR.MRUtilityKit.MRUK>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 1, "single RealityShiftController / XR Origin / MRUK");
         Check(RealityShiftController.RegisteredPhaseCount == 1 && progress.SubscriptionCount == 1, "one registered phase, one progress subscription");
@@ -257,6 +494,8 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         // F. Purple Reality Mode.
         Status = runLabel + ": purple Reality Mode";
         Vector3 originPos = origin.transform.position; Quaternion originRot = origin.transform.rotation;
+        Vector3 eyeAtEntry = eye.transform.position; Quaternion eyeRotAtEntry = eye.transform.rotation;
+        Vector3 camLocalPos = eye.transform.localPosition; Quaternion camLocalRot = eye.transform.localRotation;
         Color blueColor = reality.dissolve.phaseColor;
         transitions = reality.TransitionCount;
         reality.EditorPrimary(true);
@@ -268,39 +507,91 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         Check((origin.transform.position - originPos).sqrMagnitude < 1e-10f && Quaternion.Angle(origin.transform.rotation, originRot) < .01f && reality.OriginShiftError.sqrMagnitude < 1e-10f, "XR Origin pose unchanged (no height / direction change)");
         Check(reality.IsEditorPassthrough && reality.dissolve.Hidden, "laboratory hidden, Editor passthrough stand-in active");
         Check(!FindFirstObjectByType<MRGuidancePanel>().IsVisible, "blue MR panel not shown in the purple task");
-        Check(traces.IsTraceVisible(0) && !traces.IsTraceVisible(1) && !traces.IsTraceVisible(2), "only the first trace visible");
-        Check(traces.Poses != null && traces.OverlappingPairs == 0 && traces.Poses.Select(p => p.position).Distinct().Count() == 3, "three distinct, separated trace positions");
+        Check(traces.HubRoot && traces.ActiveCandidateCount == 3 && traces.ExpectedGlyph == gen.Sequence[0], "fractured hub shows round-1 target and exactly three candidates");
+        Check(Enumerable.Range(0, PhaseTraceNetwork.SlotCount).Where(traces.IsCandidateSlot).Select(traces.SlotGlyph).OrderBy(x => x).SequenceEqual(new[] { 0, 1, 2 }), "round 1 offers one matching glyph and two readable decoys");
+        Check(traces.Poses != null && traces.OverlappingPairs == 0 && traces.Poses.Select(p => p.position).Distinct().Count() == PhaseTraceNetwork.SlotCount, "five distinct, separated reusable slot positions");
         Note("trace placement: " + PhaseTracePlacement.LastPlacement);
         var ep = eye.transform.position; Check(traces.Poses != null && traces.Poses.All(p => Vector3.Distance(p.position, ep) > 1f && Vector3.Distance(p.position, ep) < 4.6f), "traces within ray reach");
-        yield return Shot("05_purple_reality_mode", eye.transform.position - eye.transform.forward * .3f + Vector3.up * .1f, eye.transform.position + eye.transform.forward * 2f, 80);
+        Check(Mathf.Abs(Vector3.SignedAngle(Vector3.ProjectOnPlane(eye.transform.forward, Vector3.up), Vector3.ProjectOnPlane(traces.HubRoot.position - eye.transform.position, Vector3.up), Vector3.up)) < 5f, "central hub starts directly in front of the player");
+        yield return new WaitForSeconds(.55f); // let the three candidate branches complete their reveal before visual evidence
+        Check(eye.transform.position == eyeAtEntry && eye.transform.rotation == eyeRotAtEntry, "start view: Main Camera pose identical to the entry pose (nothing moved for the picture)");
+        CheckComposition("round 1 / start pose", true);
+        // Hands: (1) the XR Interaction Simulator's default hold (±0.10 m, 0.05 m below the eye, 0.30 m ahead) —
+        // the pose seen in the manual Editor test; (2) a natural Quest hold (±0.18 m, 0.35 m below, 0.35 m ahead).
+        yield return HoldControllers(.10f, .05f, .30f);
+        bool simClear = HandsClear("start pose, Editor simulator default hand hold (hands raised in front of the face)", false);
+        Note("Editor simulator default hold (0.30 m ahead at eye height): hands " + (simClear ? "clear of" : "overlap") + " the hub — informational, not the natural start pose");
+        yield return ShotEye("05a3_start_view_simulator_default_hands");
+        yield return HoldControllers(.18f, .35f, .35f);
+        HandsClear("start pose, natural Quest hand hold", true);
+        yield return ShotEye("05a_start_view_player_eye");
+        yield return Shot("05_purple_branching_route_wide_overview", eye.transform.position - eye.transform.forward * .3f + Vector3.up * .1f, eye.transform.position + eye.transform.forward * 2f, 92);
         denied = reality.DeniedCount;
         yield return HoldX(.6f);
         Check(reality.Layer == RealityShiftController.RealityLayer.Reality && reality.DeniedCount > denied, "early return blocked with feedback");
-        // Scan sequentially; protection against rescans / wrong order.
-        traces.EditorInput(2, true); yield return new WaitForSeconds(.6f);
-        Check(traces.Completed == 0, "holding on a not-yet-revealed trace does nothing");
-        traces.EditorInput(0, true); yield return new WaitForSeconds(.5f);
-        Check(traces.Progress > .2f && traces.Progress < 1f && traces.Completed == 0, "scan progresses only while held (~1 s)");
-        yield return Until(() => traces.Completed == 1, 2, "trace 1 scanned");
-        traces.EditorInput(-1, false); yield return new WaitForSeconds(.7f);
-        Check(traces.LinkVisible(0) && traces.IsTraceVisible(1), "purple line points to trace 2, trace 2 revealed");
-        traces.EditorInput(0, true); yield return new WaitForSeconds(.4f);
-        Check(traces.Completed == 1 && traces.RejectedRescans > 0, "rescan of trace 1 rejected");
-        traces.EditorInput(1, true); yield return Until(() => traces.Completed == 2, 2.5f, "trace 2 scanned");
-        traces.EditorInput(-1, false); yield return new WaitForSeconds(.7f);
-        traces.EditorInput(2, true); yield return Until(() => traces.Completed == 3, 2.5f, "trace 3 scanned → route stored");
+        // Round 1: a decoy is a real selectable error, but completed progress is not erased.
+        int wrong = Enumerable.Range(0, PhaseTraceNetwork.SlotCount).First(i => traces.IsCandidateSlot(i) && i != traces.CurrentCorrectSlot);
+        traces.EditorInput(wrong, true);
+        yield return Until(() => traces.WrongSelections == 1, 2.5f, "round 1: deliberately wrong glyph resolved after the 1 s hold");
+        traces.EditorInput(-1, false);
+        yield return ShotEye("05b_wrong_choice_interference");
+        Check(traces.Completed == 0 && traces.WrongSelections == 1 && traces.ActiveCandidateCount == 3 && traces.Feedback.Contains("не совпадает"), "wrong glyph produces interference, keeps the same round and all three choices");
+        yield return new WaitForSeconds(.5f);
+        int correct = traces.CurrentCorrectSlot;
+        traces.EditorInput(correct, true); yield return new WaitForSeconds(.5f);
+        Check(traces.Progress > .2f && traces.Progress < 1f && traces.Completed == 0, "matching glyph scan progresses only while Trigger is held");
+        yield return Until(() => traces.Completed == 1, 2, "round 1 correct glyph accepted"); traces.EditorInput(-1, false);
+        yield return Until(() => traces.ActiveCandidateCount == 3, 2, "round 2 presents three new choices after decoys dissolve");
+        Check(traces.LinkVisible(0) && traces.IsLockedSlot(traces.LockedSlot(0)) && traces.ExpectedGlyph == gen.Sequence[1], "section 1 remains locked into the network; hub advances to target 2");
+        yield return new WaitForSeconds(.55f);
+        CheckComposition("round 2", false);
+        yield return ShotEye("05c_round2_start_pose");
+        // Round 2 uses the far-left slot (−58°): the player turns the head ~18° (allowed by the design).
+        // Only the head yaw is emulated for this picture (position unchanged) and restored right after.
+        {
+            var headRot = eye.transform.rotation;
+            eye.transform.rotation = Quaternion.AngleAxis(-18f, Vector3.up) * headRot;
+            var visible = ActiveCandidates().All(i => { var v = Measure().WorldToViewportPoint(traces.TracePosition(i)); return v.z > 0 && v.x > .03f && v.x < .97f && v.y > .03f && v.y < .97f; });
+            Check(visible, "round 2: all three candidates in view after a small (18°) head turn, no body turn");
+            yield return ShotEye("05c2_round2_three_candidates_head_turn_18deg");
+            eye.transform.rotation = headRot;
+            Check(eye.transform.rotation == eyeRotAtEntry && eye.transform.position == eyeAtEntry, "QA head turn restored exactly (camera pose = entry pose)");
+        }
+        // Second deliberate error after a restored section: interference only, section 1 is kept.
+        int wrong2 = Enumerable.Range(0, PhaseTraceNetwork.SlotCount).First(i => traces.IsCandidateSlot(i) && i != traces.CurrentCorrectSlot);
+        traces.EditorInput(wrong2, true);
+        yield return Until(() => traces.WrongSelections == 2, 2.5f, "round 2: deliberately wrong glyph resolved");
+        traces.EditorInput(-1, false);
+        Check(traces.Completed == 1 && traces.LinkVisible(0) && traces.IsLockedSlot(traces.LockedSlot(0)) && traces.ActiveCandidateCount == 3, "error in round 2 does not erase restored section 1");
+        yield return new WaitForSeconds(.5f);
+        int locked = traces.LockedSlot(0); traces.EditorInput(locked, true); yield return new WaitForSeconds(.35f); traces.EditorInput(-1, false);
+        Check(traces.Completed == 1 && traces.Progress == 0 && traces.RejectedRescans > 0, "completed route node cannot be rescanned");
+        correct = traces.CurrentCorrectSlot; traces.EditorInput(correct, true); yield return Until(() => traces.Completed == 2, 2, "round 2 correct glyph accepted"); traces.EditorInput(-1, false);
+        yield return Until(() => traces.ActiveCandidateCount == 3, 2, "round 3 presents one match and two decoys");
+        Check(traces.LinkVisible(1) && traces.ExpectedGlyph == gen.Sequence[2], "section 2 stays visible; hub advances to final target");
+        yield return new WaitForSeconds(.55f);
+        CheckComposition("round 3", false);
+        correct = traces.CurrentCorrectSlot; traces.EditorInput(correct, true); yield return Until(() => traces.Completed == 3, 2, "round 3 correct glyph completes route");
         traces.EditorInput(-1, false); traces.EditorReleaseInput();
         yield return new WaitForSeconds(.8f);
-        Check(traces.Complete && traces.Feedback.Contains("Маршрут восстановлен") && traces.SpawnCount == 1 && traces.ScanCount == 3, "panel: route restored, X to return");
+        Check(traces.Complete && traces.Feedback.Contains("Маршрут восстановлен") && traces.SpawnCount == 1 && traces.ScanCount == 3 && traces.WrongSelections == 2, "three correct sections plus preserved wrong-choice evidence; X return unlocked");
+        Check(Enumerable.Range(0, PhaseTraceNetwork.TraceCount).All(traces.LinkVisible) && Enumerable.Range(0, PhaseTraceNetwork.SlotCount).All(i => !traces.BranchLine(i).enabled),
+            "all three restored route sections visible; every unstable decoy branch gone");
+        Check(Readable(traces.HubStatus.transform, eye.transform.position) && traces.HubStatus.text.Contains("3/3"), "restored status line readable from the start side");
+        Check(eye.transform.localPosition == camLocalPos && eye.transform.localRotation == camLocalRot, "Main Camera local Position/Rotation unchanged during the purple Reality Mode");
         Check(traces.sequence.SequenceEqual(gen.reflectors.Select(r => r.glyph)), "MR order = reflector order (glyphs), not angles");
-        yield return Shot("06_three_mr_traces", eye.transform.position - eye.transform.forward * .4f + Vector3.up * .15f, eye.transform.position + eye.transform.forward * 2f, 95);
+        yield return ShotEye("06_restored_route_player_eye");
+        yield return Shot("06b_restored_mr_network_wide_overview", eye.transform.position - eye.transform.forward * .4f + Vector3.up * .15f, eye.transform.position + eye.transform.forward * 2f, 100);
 
         // G. Return.
+        ReleaseControllers();
         transitions = reality.TransitionCount;
         yield return HoldX(.6f);
         yield return Until(() => reality.Layer == RealityShiftController.RealityLayer.Laboratory, 5, "return with X after all three traces");
         Check(reality.TransitionCount == transitions + 1 && !reality.IsEditorPassthrough && !reality.dissolve.Hidden, "one return transition; passthrough off");
         Check((origin.transform.position - originPos).sqrMagnitude < 1e-10f && Quaternion.Angle(origin.transform.rotation, originRot) < .01f, "XR Origin unchanged after return");
+        yield return new WaitForSeconds(.4f);
+        yield return ShotEye("07a_return_lab_player_eye");
         Check(reality.dissolve.phaseColor == blueColor && reality.ActivePhase == null, "dissolve colour restored to blue default (purple only within cycle 2)");
         yield return new WaitForSeconds(1.3f);
         Check(gen.Current == GeneratorPuzzleController.Stage.Tuning && gen.RouteApplied && gen.reflectors.All(r => r.Unlocked && r.SymbolActive), "symbols on reflectors, reflectors unlocked, tuning mode");
@@ -310,7 +601,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         // H. Re-entry keeps data, no duplicates.
         yield return HoldX(.6f);
         yield return Until(() => reality.Layer == RealityShiftController.RealityLayer.Reality && !reality.LoadingRoom, 5, "repeat Reality Shift allowed while tuning");
-        Check(traces.SpawnCount == 1 && traces.Completed == 3 && traces.GetComponentsInChildren<PhaseCalibrationTarget>(true).Length == 3 && GameObject.FindObjectsByType<PhaseTraceNetwork>(FindObjectsSortMode.None).Length == 1, "re-entry: no duplicate traces, data kept");
+        Check(traces.SpawnCount == 1 && traces.Completed == 3 && traces.GetComponentsInChildren<PhaseCalibrationTarget>(true).Length == PhaseTraceNetwork.SlotCount && GameObject.FindObjectsByType<PhaseTraceNetwork>(FindObjectsSortMode.None).Length == 1, "re-entry: one five-slot network, no duplicates, solved data kept");
         yield return HoldX(.6f);
         yield return Until(() => reality.Layer == RealityShiftController.RealityLayer.Laboratory, 5, "immediate return (route already known)");
         Check(gen.RouteApplied && gen.reflectors.All(r => r.Unlocked), "repeat shift did not reset obtained data");
