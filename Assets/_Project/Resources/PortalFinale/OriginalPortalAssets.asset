@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b208ff0469a6414d8f5c75e90a1e03b3, type: 3}
+  m_Name: OriginalPortalAssets
+  m_EditorClassIdentifier: Assembly-CSharp::PortalFinaleAssetResources
+  fullPrefab: {fileID: 5627696518775099638, guid: 0103d760ff1ac7943b6b6bf9ba1f920d, type: 3}
+  loopPrefab: {fileID: 5627696518775099638, guid: a34a520c1a860ee40b0f2d9bac47f01a, type: 3}
+  revealClock: 2
+  handoffClock: 5.4
+  stableClock: 6.4
+  loopWarmup: 1.6

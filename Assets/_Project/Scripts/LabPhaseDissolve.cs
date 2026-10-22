@@ -18,6 +18,8 @@ public sealed class LabPhaseDissolve : MonoBehaviour
     Light[] lights; bool[] lightStates;
     AudioSource[] audioSources; float[] audioVolumes;
     Animator[] animators; float[] animatorSpeeds;
+    bool[] animatorEnabled, animatorKeepState, animatorWriteDefaults;
+    bool animatorWritersSuspended;
     ParticleSystem particles;
     Vector3 waveOrigin;
     float maxRadius, lastRadius;
@@ -35,12 +37,13 @@ public sealed class LabPhaseDissolve : MonoBehaviour
         if(particles)particleMaterial=particles;
         if(this.particles)this.particles.GetComponent<ParticleSystemRenderer>().sharedMaterial=particleMaterial;
     }
-    public void Capture(Vector3 origin)
+    public void Capture(Vector3 origin, Transform presentationExclusion = null, bool suspendAnimatorWriters = false)
     {
         if(captured) return;
         captured=true; waveOrigin=origin; maxRadius=1;
         foreach(var r in labRoot.GetComponentsInChildren<Renderer>(true))
         {
+            if(presentationExclusion && r.transform.IsChildOf(presentationExclusion))continue;
             if(!(r is MeshRenderer)&&!(r is SkinnedMeshRenderer))
             { visuals.Add(new Visual{renderer=r,enabled=r.enabled});continue; }
             var source=r.sharedMaterials;
@@ -50,11 +53,20 @@ public sealed class LabPhaseDissolve : MonoBehaviour
                 if(!source[i])continue;
                 if(!materials.TryGetValue(source[i],out var material))
                 {
-                    material=new Material(dissolveShader){name=source[i].name+" (runtime phase)"};
-                    material.CopyPropertiesFromMaterial(source[i]);
+                    // Only the monitor atlas retains its unlit, vertex-coloured shader during the wave.
+                    // The flag belongs to this disposable clone, never to the original material.
+                    bool atlas=source[i].shader&&source[i].shader.name=="SpatialRift/MonitorAtlas"
+                        &&source[i].HasProperty("_AtlasPhaseDissolve");
+                    material=atlas?new Material(source[i]):new Material(dissolveShader);
+                    material.name=source[i].name+" (runtime phase)";
+                    if(!atlas)material.CopyPropertiesFromMaterial(source[i]);
                     material.renderQueue=2000;
-                    if(!source[i].HasProperty("_BaseMap")&&source[i].HasProperty("_MainTex"))material.SetTexture("_BaseMap",source[i].GetTexture("_MainTex"));
-                    if(!source[i].HasProperty("_BaseColor")&&source[i].HasProperty("_Color"))material.SetColor("_BaseColor",source[i].GetColor("_Color"));
+                    if(atlas)material.SetFloat("_AtlasPhaseDissolve",1f);
+                    else
+                    {
+                        if(!source[i].HasProperty("_BaseMap")&&source[i].HasProperty("_MainTex"))material.SetTexture("_BaseMap",source[i].GetTexture("_MainTex"));
+                        if(!source[i].HasProperty("_BaseColor")&&source[i].HasProperty("_Color"))material.SetColor("_BaseColor",source[i].GetColor("_Color"));
+                    }
                     materials.Add(source[i],material);
                 }
                 phase[i]=material;
@@ -71,7 +83,25 @@ public sealed class LabPhaseDissolve : MonoBehaviour
         audioSources=labRoot.GetComponentsInChildren<AudioSource>(true);audioVolumes=new float[audioSources.Length];
         for(int i=0;i<audioSources.Length;i++){audioVolumes[i]=audioSources[i].volume;audioSources[i].volume=0;}
         animators=labRoot.GetComponentsInChildren<Animator>(true);animatorSpeeds=new float[animators.Length];
-        for(int i=0;i<animators.Length;i++){animatorSpeeds[i]=animators[i].speed;animators[i].speed=0;}
+        animatorWritersSuspended=suspendAnimatorWriters;
+        animatorEnabled=new bool[animators.Length]; animatorKeepState=new bool[animators.Length];
+        animatorWriteDefaults=new bool[animators.Length];
+        for(int i=0;i<animators.Length;i++)
+        {
+            var animator=animators[i];
+            animatorSpeeds[i]=animator.speed; animatorEnabled[i]=animator.enabled;
+            animatorKeepState[i]=animator.keepAnimatorStateOnDisable;
+            animatorWriteDefaults[i]=animator.writeDefaultValuesOnDisable;
+            animator.speed=0;
+            if(suspendAnimatorWriters)
+            {
+                // A paused Animator still evaluates PPtr material curves (vendor PC screens).
+                // The terminal wave owns those slots; preserve playback state for rollback.
+                animator.keepAnimatorStateOnDisable=true;
+                animator.writeDefaultValuesOnDisable=false;
+                animator.enabled=false;
+            }
+        }
         lastRadius=-1;
         PrepareVisuals();
     }
@@ -113,7 +143,17 @@ public sealed class LabPhaseDissolve : MonoBehaviour
         for(int i=0;i<interactables.Length;i++)if(interactables[i])interactables[i].enabled=interactionStates[i];
         for(int i=0;i<lights.Length;i++)if(lights[i])lights[i].enabled=lightStates[i];
         for(int i=0;i<audioSources.Length;i++)if(audioSources[i])audioSources[i].volume=audioVolumes[i];
-        for(int i=0;i<animators.Length;i++)if(animators[i])animators[i].speed=animatorSpeeds[i];
+        for(int i=0;i<animators.Length;i++)if(animators[i])
+        {
+            animators[i].speed=animatorSpeeds[i];
+            if(animatorWritersSuspended)
+            {
+                animators[i].enabled=animatorEnabled[i];
+                animators[i].keepAnimatorStateOnDisable=animatorKeepState[i];
+                animators[i].writeDefaultValuesOnDisable=animatorWriteDefaults[i];
+            }
+        }
+        animatorWritersSuspended=false;
         Hidden=false;
         ClearMaterials(); captured=false; visuals.Clear();
     }

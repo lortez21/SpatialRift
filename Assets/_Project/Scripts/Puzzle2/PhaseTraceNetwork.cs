@@ -9,8 +9,8 @@ using UnityEngine.XR.Interaction.Toolkit.Interactors;
 /// <summary>
 /// Purple MR route puzzle. A fractured central hub shows the target glyph. Three wall candidates
 /// are visible at the same time; one matches and two are decoys. A wrong scan gives interference
-/// feedback without erasing completed route sections. Three correct choices build a persistent
-/// spatial network and unlock the return to the laboratory.
+/// feedback without erasing completed route sections. Three correct choices stabilize the network,
+/// fold it into the core and leave a persistent, explicit return prompt.
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class PhaseTraceNetwork : MonoBehaviour
@@ -43,6 +43,9 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
     public const float PortRadius = .265f;        // branches/links start here, outside the frame and beside the text column
     public const float PortMaxY = .12f;           // ports stay between the title and the indicator row
     const float BranchWidth = .0045f, LinkWidth = .013f;
+    const float CompletionHighlight = 1f, CompletionCollapse = .9f, CompletionPulse = .45f, CompletionReveal = .3f;
+    const float PromptStart = CompletionHighlight + CompletionCollapse + CompletionPulse;
+    const float CompletionDuration = PromptStart + CompletionReveal;
 
     enum SlotState { Hidden, Candidate, Locked, Fading }
 
@@ -60,6 +63,9 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
     public bool Spawned => root;
     public int Completed { get; private set; }
     public bool Complete => Completed >= TraceCount;
+    public bool ReturnReady => Complete && completionFinished;
+    public bool CompletionPromptVisible => completionPanel && completionPanel.gameObject.activeInHierarchy;
+    public TextMeshPro ReturnPrompt => completionInstruction;
     public float Progress { get; private set; }
     public string Feedback { get; private set; } = "";
     public int SpawnCount { get; private set; }
@@ -118,6 +124,13 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
     Renderer hubCore;
     TextMeshPro hubTitle, hubStatus;
     LineRenderer[] hubProgress;
+    Transform completionPanel;
+    TextMeshPro completionTitle, completionInstruction;
+    MeshRenderer completionPlate;
+    LineRenderer completionBorder;
+    readonly Quaternion[] completionFrameRotations = new Quaternion[3];
+    float completionTime = -1;
+    bool completionFinished, collapseStarted;
     float hubFlash, hubError, inputLock;
     bool accepting;
     Vector3 viewer;
@@ -166,10 +179,33 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
         scanVoice = audioSet ? audioSet.CreateLoop(PhaseAudio.Cue.TraceScan, root.transform, "Candidate scan voice") : null;
         if (scanVoice) scanVoice.loop = false;
         BuildHub();
+        BuildCompletionPanel();
 
         Completed = 0; Progress = 0; accepting = true;
         ActivateRound(0);
         UpdateVisuals();
+    }
+
+    void BuildCompletionPanel()
+    {
+        // Same readable side as HubFace; a sibling so the old hub can be hidden entirely.
+        completionPanel = PhaseVisuals.Child("Restored route - return to laboratory", root.transform).transform;
+        completionPanel.SetPositionAndRotation(hubPose.position, hubPose.rotation * Quaternion.Euler(0, 180, 0));
+        completionPlate = PhaseVisuals.Plate("Return panel glass", completionPanel, glassMaterial, .78f, .25f);
+        completionBorder = PhaseVisuals.Line("Return panel border", completionPanel, energyMaterial, .003f,
+            new Vector3(-.37f, .125f), new Vector3(.37f, .125f), new Vector3(.39f, .105f),
+            new Vector3(.39f, -.105f), new Vector3(.37f, -.125f), new Vector3(-.37f, -.125f),
+            new Vector3(-.39f, -.105f), new Vector3(-.39f, .105f), new Vector3(-.37f, .125f));
+        completionBorder.transform.localPosition = new Vector3(0, 0, -.002f);
+        completionTitle = PhaseVisuals.Text("Route restored", completionPanel, font,
+            "МАРШРУТ ВОССТАНОВЛЕН", .34f, new Vector2(.72f, .055f));
+        completionTitle.transform.localPosition = new Vector3(0, .058f, -.006f);
+        completionInstruction = PhaseVisuals.Text("Hold X to return", completionPanel, font,
+            "Удерживайте X, чтобы вернуться\nв лабораторию", .30f, new Vector2(.72f, .10f));
+        completionInstruction.transform.localPosition = new Vector3(0, -.029f, -.006f);
+        completionTitle.textWrappingMode = TextWrappingModes.NoWrap;
+        completionInstruction.textWrappingMode = TextWrappingModes.NoWrap;
+        completionPanel.gameObject.SetActive(false);
     }
 
     void BuildSlot(int index)
@@ -433,7 +469,15 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
 
         for (int i = 0; i < links.Length; i++)
             if (i < Completed && linkGrowth[i] < 1) linkGrowth[i] = Mathf.MoveTowards(linkGrowth[i], 1, dt / lineSeconds);
+        if (completionTime >= 0 && !completionFinished)
+            completionTime = Mathf.Min(CompletionDuration, completionTime + dt);
         UpdateVisuals();
+        if (!completionFinished && completionTime >= CompletionDuration)
+        {
+            completionFinished = true;
+            Feedback = "Маршрут восстановлен. Удерживайте X, чтобы вернуться в лабораторию.";
+            RouteRestored?.Invoke();
+        }
     }
 
     void ResolveSelection(int slot)
@@ -489,8 +533,9 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
         if (Complete)
         {
             accepting = false;
-            Feedback = "Маршрут восстановлен. Удерживайте X, чтобы вернуться.";
-            ShowHubGlyph(-1); RouteRestored?.Invoke();
+            Feedback = "Маршрут восстановлен. Стабилизация…";
+            ShowHubGlyph(-1);
+            completionTime = 0;
         }
         else
         {
@@ -503,6 +548,12 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
 
     void UpdateVisuals()
     {
+        // Never let the puzzle presenter re-enable lines or symbols once they have folded away.
+        if (completionTime >= CompletionHighlight)
+        {
+            UpdateCompletion();
+            return;
+        }
         float pulse = .5f + .5f * Mathf.Sin(Time.time * 3.2f);
         for (int i = 0; i < SlotCount; i++)
         {
@@ -557,6 +608,74 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
         }
 
         UpdateHub(pulse);
+        if (completionTime >= 0)
+        {
+            float glow = 1.45f + .3f * Mathf.Sin(Mathf.PI * completionTime / CompletionHighlight);
+            foreach (var line in links) PhaseGlyphs.Tint(line, block, Color.Lerp(color, Color.white, .22f) * glow);
+        }
+    }
+
+    void UpdateCompletion()
+    {
+        if (!collapseStarted)
+        {
+            collapseStarted = true;
+            if (cachedRouteVersion != routeVersion) RebuildRoutes();
+            for (int i = 0; i < hubFrames.Length; i++) completionFrameRotations[i] = hubFrames[i].localRotation;
+            foreach (var line in branches) line.enabled = false;
+        }
+
+        float fold = Mathf.SmoothStep(0, 1, (completionTime - CompletionHighlight) / CompletionCollapse);
+        if (completionTime < CompletionHighlight + CompletionCollapse)
+        {
+            Vector3 centre = hubPose.position;
+            for (int i = 0; i < TraceCount; i++)
+            {
+                int slot = lockedSlots[i];
+                slotRoots[slot].position = Vector3.Lerp(poses[slot].position, centre, fold);
+                slotRoots[slot].localScale = Vector3.one * Mathf.Max(.001f, 1 - fold);
+                bezels[slot].widthMultiplier = .008f * (1 - fold);
+                foreach (var glyph in glyphVariants[slot][slotGlyph[slot]]) glyph.widthMultiplier = .0075f * (1 - fold);
+                links[i].SetPosition(0, Vector3.Lerp(linkStart[i], centre, fold));
+                links[i].SetPosition(1, Vector3.Lerp(linkMid[i], centre, fold));
+                links[i].SetPosition(2, Vector3.Lerp(linkEnd[i], centre, fold));
+                links[i].widthMultiplier = LinkWidth * (1 - fold * .8f);
+                PhaseGlyphs.Tint(links[i], block, Color.Lerp(color, Color.white, .25f) * 1.5f);
+            }
+            for (int i = 0; i < hubFrames.Length; i++)
+            {
+                hubFrames[i].localScale = Vector3.one * Mathf.Max(.001f, 1 - fold);
+                hubFrames[i].localRotation = Quaternion.Slerp(completionFrameRotations[i], Quaternion.identity, fold);
+                hubFrameLines[i].widthMultiplier = .006f * (1 - fold);
+                PhaseGlyphs.Tint(hubProgress[i], block, color * (1 - fold));
+                hubProgress[i].widthMultiplier = .005f * (1 - fold);
+            }
+            hubTitle.alpha = hubStatus.alpha = 1 - fold;
+            hubCore.transform.localScale = Vector3.one * CoreDiameter * Mathf.Lerp(1.35f, 1.8f, fold);
+            return;
+        }
+
+        foreach (var slot in slotRoots) slot.gameObject.SetActive(false);
+        foreach (var line in links) line.enabled = false;
+        foreach (var frame in hubFrames) frame.gameObject.SetActive(false);
+        hubFace.gameObject.SetActive(false);
+        if (completionTime < PromptStart)
+        {
+            float t = Mathf.Clamp01((completionTime - CompletionHighlight - CompletionCollapse) / CompletionPulse);
+            // A single small pulse, not a screen flash; the core dims and shrinks to nothing.
+            float swell = 1.8f + .45f * Mathf.Sin(Mathf.PI * Mathf.Min(1, t * 2));
+            hubCore.transform.localScale = Vector3.one * CoreDiameter * swell * (1 - Mathf.SmoothStep(0, 1, t));
+            PhaseGlyphs.Tint(hubCore, block, Color.Lerp(color, Color.white, .25f) * (1.4f * (1 - t)));
+            return;
+        }
+
+        hub.gameObject.SetActive(false);
+        completionPanel.gameObject.SetActive(true);
+        float reveal = Mathf.SmoothStep(0, 1, (completionTime - PromptStart) / CompletionReveal);
+        completionPanel.localScale = Vector3.one * Mathf.Lerp(.94f, 1, reveal);
+        completionTitle.alpha = completionInstruction.alpha = reveal;
+        PhaseVisuals.Tint(completionPlate, block, new Color(.10f, .045f, .18f, .85f), reveal);
+        PhaseGlyphs.Tint(completionBorder, block, color * (.65f * reveal));
     }
 
     void UpdateHub(float pulse)
@@ -580,7 +699,7 @@ public sealed class PhaseTraceNetwork : MonoBehaviour
         for (int i = 0; i < hubProgress.Length; i++) PhaseGlyphs.Tint(hubProgress[i], block, i < Completed ? Color.Lerp(color, Color.white, .2f) * 1.5f : color * .22f);
         if (hubStatus)
         {
-            string status = Complete ? "МАРШРУТ 3/3 · СТАБИЛЕН" : "УЧАСТОК " + (Completed + 1) + "/" + TraceCount + " · НАЙДИТЕ СИМВОЛ";
+            string status = Complete ? "МАРШРУТ ВОССТАНОВЛЕН" : "УЧАСТОК " + (Completed + 1) + "/" + TraceCount + " · НАЙДИТЕ СИМВОЛ";
             if (hubStatus.text != status) hubStatus.text = status;
         }
     }

@@ -28,6 +28,7 @@ public sealed partial class FirstCycleQADriver : MonoBehaviour
     UnityEngine.XR.Interaction.Toolkit.Locomotion.LocomotionProvider[] locomotion;
     bool[] locomotionWasEnabled;
     bool busy;
+    public bool IsRunning => busy;
     bool followFlight;
     bool followInsertion;
     float oldTimeScale;
@@ -90,7 +91,15 @@ public sealed partial class FirstCycleQADriver : MonoBehaviour
     public void MoveToTomograph(){View(new Vector3(-5.8f,1.65f,13.55f),new Vector3(-3.8f,.95f,13.52f));ShowGame();}
     public void MoveToPortal(){View(portal.transform.TransformPoint(new Vector3(0,1.95f,4.2f)),portal.transform.TransformPoint(new Vector3(0,1.85f,0)));ShowGame();}
     void ShowGame()=>EditorApplication.ExecuteMenuItem("Window/General/Game");
-    void StartTask(IEnumerator task){if(busy){Status="A QA sequence is already running.";return;}busy=true;StartCoroutine(Wrap(task));}
+    void StartTask(IEnumerator task)
+    {
+        if(busy)return;
+        busy=true;
+        // Status is static and survives a scene-only replay. Clear a previous PASS before
+        // the first coroutine yield so the caller cannot mistake it for this run's result.
+        Status="Running first-cycle QA.";
+        StartCoroutine(Wrap(task));
+    }
     IEnumerator Wrap(IEnumerator task)
     {
         var stack=new System.Collections.Generic.Stack<IEnumerator>();stack.Push(task);

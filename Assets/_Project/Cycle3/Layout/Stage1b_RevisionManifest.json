@@ -1,0 +1,17 @@
+{
+    "created": "2026-10-05 03:42:24",
+    "entries": [
+        {
+            "name": "CapsuleInstallation_Blockout",
+            "fromPath": "LabRoot/Sector3_CapsuleSector (cycle 3 layout)/ContainmentRoom_Cycle3",
+            "toGroup": "From_Stage1_HorizontalCapsulePrototype",
+            "sibling": 0
+        },
+        {
+            "name": "ObservationWindow_Large (replaces Pf_Wall_Window (1))",
+            "fromPath": "LabRoot/Sector3_CapsuleSector (cycle 3 layout)/ControlRoom_Cycle3",
+            "toGroup": "From_Stage1_WindowV1",
+            "sibling": 0
+        }
+    ]
+}

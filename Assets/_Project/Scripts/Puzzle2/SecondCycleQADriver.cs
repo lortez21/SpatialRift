@@ -79,8 +79,12 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         origin = FindFirstObjectByType<XROrigin>(); eye = origin.Camera; poseDriver = eye.GetComponent<TrackedPoseDriver>();
         hand = FindObjectsByType<NearFarInteractor>(FindObjectsInactive.Include, FindObjectsSortMode.None).FirstOrDefault(x => Path(x.transform).Contains("Right Controller"));
         handPoseDriver = hand.GetComponentInParent<TrackedPoseDriver>();
-        locomotion = origin.GetComponentsInChildren<LocomotionProvider>(true);
-        locomotionWas = locomotion.Select(l => l.enabled).ToArray();
+        // Bind is called again after the blue driver; retain the ORIGINAL input baseline.
+        if(locomotion==null)
+        {
+            locomotion = origin.GetComponentsInChildren<LocomotionProvider>(true);
+            locomotionWas = locomotion.Select(l => l.enabled).ToArray();
+        }
     }
     static string Path(Transform t) => t.parent ? Path(t.parent) + "/" + t.name : t.name;
 
@@ -437,7 +441,8 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         Check(GameObject.Find("Purple branching route (runtime)") == null && GameObject.Find("Purple shard flight presentation") == null, "no stale runtime objects");
         Check(FindObjectsByType<RealityShiftController>(FindObjectsSortMode.None).Length == 1 && FindObjectsByType<XROrigin>(FindObjectsSortMode.None).Length == 1
             && FindObjectsByType<Meta.XR.MRUtilityKit.MRUK>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 1, "single RealityShiftController / XR Origin / MRUK");
-        Check(RealityShiftController.RegisteredPhaseCount == 1 && progress.SubscriptionCount == 1, "one registered phase, one progress subscription");
+        // cycle 3 adds its own red phase (RedCycleDirector); the cycle-2 contract is one purple phase + one subscription
+        Check(RealityShiftController.RegisteredPhaseCount == 1 + FindObjectsByType<RedCycleDirector>(FindObjectsSortMode.None).Length && progress.SubscriptionCount == 1, "one registered purple phase (plus the cycle-3 red phase when present), one progress subscription");
         Check(!portal.TryRegisterShard(PortalProgressController.ShardId.Purple) && portal.Count == 0, "purple cannot register before blue / without arrival");
 
         // B. Before 1/3 (pre-blue): generator gated, X far away → no Reality.
@@ -457,14 +462,19 @@ public sealed class SecondCycleQADriver : MonoBehaviour
             // identical in the pre-cycle-2 code). Run the blue calibration success path here with the
             // same Editor input hooks, then the unchanged FirstCycleQADriver full cycle (rings → 1/3).
             yield return BlueCalibration();
+            RestoreRig(); // Do not pass a synthetic pose/movement lock into the nested blue driver.
             var blue = FirstCycleQADriver.Get(); blue.RunFullCycle();
             float until = Time.realtimeSinceStartup + 240;
-            while (!(FirstCycleQADriver.Status.StartsWith("PASS") || FirstCycleQADriver.Status.StartsWith("FAILED")) && Time.realtimeSinceStartup < until) yield return null;
+            while (blue && blue.IsRunning && Time.realtimeSinceStartup < until) yield return null;
             Note("FirstCycleQA: " + FirstCycleQADriver.Status);
             Note($"blue shard: travel {reality.shard.LastTravelSeconds:F3}s, main flight {reality.shard.LastMainFlightSeconds:F3}s, inserted {reality.shard.IsInserted}, snap {reality.shard.SnapPositionError:F6} m, insertions {reality.shard.InsertionCount}");
-            Check(FirstCycleQADriver.Status.StartsWith("PASS"), "first cycle synthetic run PASS (FirstCycleQADriver.RunFullCycle)");
-            Destroy(blue.gameObject); yield return null; yield return null;
+            bool bluePassed = blue && !blue.IsRunning && FirstCycleQADriver.Status.StartsWith("PASS")
+                && portal.Count == 1 && reality.shard.IsInserted && reality.shard.InsertionCount == 1;
+            Check(bluePassed, "current first-cycle driver completed PASS and delivered exactly one real blue shard");
+            if (blue) Destroy(blue.gameObject); yield return null; yield return null;
             Bind();
+            // Do not cascade into nonexistent purple traces when the prerequisite failed.
+            if (!bluePassed) yield break;
         }
         yield return Until(() => portal.Count == 1, 5, "portal 1/3 after blue");
         yield return Until(() => progress.Current == GameProgress.Stage.PurpleUnlocked && gen.Current == GeneratorPuzzleController.Stage.RouteLost, 3, "1/3 → sector 2 unlocked, generator unstable (RouteLost)");
@@ -571,17 +581,40 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         Check(traces.LinkVisible(1) && traces.ExpectedGlyph == gen.Sequence[2], "section 2 stays visible; hub advances to final target");
         yield return new WaitForSeconds(.55f);
         CheckComposition("round 3", false);
+        int routeRestoredEvents = 0;
+        Action onRouteRestored = () => routeRestoredEvents++;
+        traces.RouteRestored += onRouteRestored;
         correct = traces.CurrentCorrectSlot; traces.EditorInput(correct, true); yield return Until(() => traces.Completed == 3, 2, "round 3 correct glyph completes route");
         traces.EditorInput(-1, false); traces.EditorReleaseInput();
-        yield return new WaitForSeconds(.8f);
-        Check(traces.Complete && traces.Feedback.Contains("Маршрут восстановлен") && traces.SpawnCount == 1 && traces.ScanCount == 3 && traces.WrongSelections == 2, "three correct sections plus preserved wrong-choice evidence; X return unlocked");
+        yield return new WaitForSeconds(.65f);
+        Check(traces.Complete && traces.Feedback.Contains("Маршрут восстановлен") && traces.SpawnCount == 1 && traces.ScanCount == 3 && traces.WrongSelections == 2, "three correct sections plus preserved wrong-choice evidence");
         Check(Enumerable.Range(0, PhaseTraceNetwork.TraceCount).All(traces.LinkVisible) && Enumerable.Range(0, PhaseTraceNetwork.SlotCount).All(i => !traces.BranchLine(i).enabled),
-            "all three restored route sections visible; every unstable decoy branch gone");
-        Check(Readable(traces.HubStatus.transform, eye.transform.position) && traces.HubStatus.text.Contains("3/3"), "restored status line readable from the start side");
+            "completion highlight: all three restored sections visible, every decoy gone");
+        Check(!gen.CanReturn && !traces.CompletionPromptVisible && routeRestoredEvents == 0, "return waits for the short completion presentation");
+        yield return ShotEye("06a_completion_highlight");
+        denied = reality.DeniedCount; transitions = reality.TransitionCount;
+        yield return HoldX(.6f);
+        Check(reality.TransitionCount == transitions && reality.DeniedCount > denied && !gen.RouteApplied, "early X cannot interrupt completion or apply lab route early");
+        yield return new WaitForSeconds(.45f);
+        Check(traces.IsTraceVisible(traces.LockedSlot(0)) && Vector3.Distance(traces.TracePosition(traces.LockedSlot(0)), traces.HubPose.position)
+            < Vector3.Distance(traces.Poses[traces.LockedSlot(0)].position, traces.HubPose.position), "locked nodes fold toward the core");
+        yield return ShotEye("06b_completion_collapse");
+        yield return Until(() => !traces.HubFace.gameObject.activeSelf, 2, "old text and frames dissolve before return prompt");
+        yield return ShotEye("06c_completion_core_pulse");
+        yield return Until(() => traces.ReturnReady, 3, "completion reveals the return prompt");
+        Check(gen.CanReturn && traces.CompletionPromptVisible && routeRestoredEvents == 1, "return unlocked with a single completion event");
+        Check(!traces.HubRoot.gameObject.activeSelf && !Enumerable.Range(0, PhaseTraceNetwork.TraceCount).Any(traces.LinkVisible)
+            && !Enumerable.Range(0, PhaseTraceNetwork.SlotCount).Any(traces.IsTraceVisible), "old network, core and candidates fully hidden");
+        Check(Readable(traces.ReturnPrompt.transform, eye.transform.position) && traces.ReturnPrompt.text.Contains("Удерживайте X")
+            && traces.ReturnPrompt.text.Contains("лабораторию") && !traces.ReturnPrompt.text.Contains("3/3"), "readable explicit hold-X return instruction replaces 3/3 status");
+        var promptRect = TextRect(traces.ReturnPrompt);
+        Check(promptRect.xMin > 0 && promptRect.xMax < 1 && promptRect.yMin > 0 && promptRect.yMax < 1, "return instruction fits the player eye view");
+        yield return ShotEye("06d_return_prompt_player_eye");
+        yield return new WaitForSeconds(1.2f);
+        Check(reality.Layer == RealityShiftController.RealityLayer.Reality && reality.TransitionCount == transitions
+            && traces.CompletionPromptVisible && !gen.RouteApplied, "prompt persists; no automatic laboratory return");
         Check(eye.transform.localPosition == camLocalPos && eye.transform.localRotation == camLocalRot, "Main Camera local Position/Rotation unchanged during the purple Reality Mode");
         Check(traces.sequence.SequenceEqual(gen.reflectors.Select(r => r.glyph)), "MR order = reflector order (glyphs), not angles");
-        yield return ShotEye("06_restored_route_player_eye");
-        yield return Shot("06b_restored_mr_network_wide_overview", eye.transform.position - eye.transform.forward * .4f + Vector3.up * .15f, eye.transform.position + eye.transform.forward * 2f, 100);
 
         // G. Return.
         ReleaseControllers();
@@ -602,6 +635,11 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         yield return HoldX(.6f);
         yield return Until(() => reality.Layer == RealityShiftController.RealityLayer.Reality && !reality.LoadingRoom, 5, "repeat Reality Shift allowed while tuning");
         Check(traces.SpawnCount == 1 && traces.Completed == 3 && traces.GetComponentsInChildren<PhaseCalibrationTarget>(true).Length == PhaseTraceNetwork.SlotCount && GameObject.FindObjectsByType<PhaseTraceNetwork>(FindObjectsSortMode.None).Length == 1, "re-entry: one five-slot network, no duplicates, solved data kept");
+        Check(traces.ReturnReady && traces.CompletionPromptVisible && !traces.HubRoot.gameObject.activeSelf
+            && !Enumerable.Range(0, PhaseTraceNetwork.TraceCount).Any(traces.LinkVisible) && routeRestoredEvents == 1,
+            "re-entry shows only the saved return prompt, without replay or duplicate completion event");
+        yield return ShotEye("07b_reentry_return_prompt");
+        traces.RouteRestored -= onRouteRestored;
         yield return HoldX(.6f);
         yield return Until(() => reality.Layer == RealityShiftController.RealityLayer.Laboratory, 5, "immediate return (route already known)");
         Check(gen.RouteApplied && gen.reflectors.All(r => r.Unlocked), "repeat shift did not reset obtained data");
@@ -685,7 +723,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         var mc = shard.GetComponentInChildren<MeshCollider>(); var mr = shard.GetComponentInChildren<MeshRenderer>();
         Check(mc && mc.enabled && mc.convex && mc.transform == meshT && mc.sharedMesh == meshT.GetComponent<MeshFilter>().sharedMesh && mr.transform == meshT, "collider is the crystal mesh itself (same mesh, same transform, convex)");
         Check(shard.GetComponentsInChildren<MeshRenderer>(true).Length == 1, "only the clean central crystal (no debris)");
-        Check(FindObjectsByType<PhaseShardSequence>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 1, "one physical purple shard");
+        Check(FindObjectsByType<PhaseShardSequence>(FindObjectsInactive.Include, FindObjectsSortMode.None).Count(x => x.Id == PortalProgressController.ShardId.Purple) == 1, "one physical purple shard");
         Check(!materializer.Begin(), "repeat materialization rejected");
         yield return new WaitForSeconds(.6f);
         yield return Shot("12_physical_shard", new Vector3(-13.55f, 1.85f, 3.35f), new Vector3(-14.2f, 1.78f, 3.85f), 45);
@@ -694,6 +732,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         Status = runLabel + ": grab / release / flight";
         Move(new Vector3(-13.75f, 1.65f, 3.2f), shard.VisualCenter); yield return null;
         if (handPoseDriver) { handPoseDriver.enabled = false; handPoseDriver.transform.SetPositionAndRotation(eye.transform.position + eye.transform.forward * .43f + eye.transform.right * .23f - Vector3.up * .3f, Quaternion.LookRotation(eye.transform.forward, Vector3.up)); }
+        bool keepWas = hand.keepSelectedTargetValid;
         hand.keepSelectedTargetValid = true;
         shard.EditorBeforeScriptedRelease -= ReleaseManual; shard.EditorBeforeScriptedRelease += ReleaseManual;
         var home = shard.transform.position;
@@ -737,7 +776,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         Check(overlaps.Count == 0, "flight clearance: no walls/ceiling/furniture/player hit (" + string.Join("; ", overlaps) + ")");
         Check(shard.FlightVFX.LandingCount == 1 && shard.FlightVFX.LaunchCount == 1 && !shard.FlightVFX.TrailEmitting && shard.FlightVFX.ParticleCount <= PhaseShardFlightVFX.MaxParticles, "one launch, one landing effect, bounded particles");
         Check(!shard.Grab.enabled, "re-grab disabled after insertion");
-        ReleaseManual(); hand.keepSelectedTargetValid = false; shard.EditorBeforeScriptedRelease -= ReleaseManual;
+        ReleaseManual(); hand.keepSelectedTargetValid = keepWas; shard.EditorBeforeScriptedRelease -= ReleaseManual; // restore the rig value (was hard-coded false)
 
         // L. Portal 2/3.
         Status = runLabel + ": portal 2/3";
@@ -758,7 +797,7 @@ public sealed class SecondCycleQADriver : MonoBehaviour
         denied = reality.DeniedCount; transitions = reality.TransitionCount;
         yield return HoldX(.6f);
         Check(reality.TransitionCount == transitions && reality.DeniedCount > denied, "after 2/3 no phase task at the generator");
-        Check(FindObjectsByType<PhaseShardSequence>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 1 && GameObject.FindObjectsByType<PhaseShardFlightVFX>(FindObjectsSortMode.None).Length == 1, "no duplicate runtime shard objects");
+        Check(FindObjectsByType<PhaseShardSequence>(FindObjectsInactive.Include, FindObjectsSortMode.None).Count(x => x.Id == PortalProgressController.ShardId.Purple) == 1 && GameObject.FindObjectsByType<PhaseShardFlightVFX>(FindObjectsSortMode.None).Count(v => v.GetComponent<PhaseShardSequence>() && v.GetComponent<PhaseShardSequence>().Id == PortalProgressController.ShardId.Purple) == 1, "no duplicate runtime shard objects");
         Status = runLabel + ": done";
     }
 

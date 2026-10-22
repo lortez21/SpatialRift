@@ -9,12 +9,13 @@ using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 /// opening Maingame_MR directly keeps the original startup and raises GameplayStarted.
 /// <para>Arrival point = the EXISTING game start at the entrance: QuestTrackingBootstrap performs its one
 /// startup alignment (its own spawnFloor ≈ (-0.577, 0, -21.684), QuestStartupForward, Floor tracking, absolute
-/// +0.18 m) under its own black view — nothing is retargeted, no competing alignment exists. In the Editor the
+/// +0.18 m) under its own black view. The authored forward marker faces the closed entrance door; no second
+/// alignment is added. In the Editor the
 /// bootstrap is inactive by design and the rig simply stays at its authored entrance pose (no move at all).
 /// Main Camera is never written.</para>
 /// <para>Then a SEPARATE temporary Vefects Portal 01 (wrapper VFX_IntroPortal01, root object of this system,
 /// never a child of PortalSystem, never touching PortalProgressController / sockets / Portal_Active_Purple)
-/// floats at gaze height ~1.3 m in front of the player, facing them. Fade in from black, short unstable hold,
+/// stands at a fixed floor anchor in front of the closed entrance door, facing the spawn. Fade in from black, short unstable hold,
 /// SFX_IntroPortal_Collapse with the Vefects Fade Out while it shrinks, then the temporary objects are disabled.
 /// Locomotion/turn, the X phase shift and all interactors are blocked during the arrival and restored after.</para>
 /// </summary>
@@ -27,8 +28,13 @@ public sealed class IntroArrival : MonoBehaviour
     public RealityShiftController reality;
     [Tooltip("Temporary free-standing intro portal (Vefects Portal 01 wrapper). Root-level, inactive by default.")]
     public IntroPortalVFX portal;
+    [Tooltip("Fixed floor position and orientation in front of the closed entrance door. +Z points toward the door, -Z toward the player. Never follows the head.")]
+    public Transform portalFloorAnchor;
     [Tooltip("Preferred horizontal distance head → portal plane; shortened down to minDistance if geometry is in the way.")]
     public float portalDistance = 1.3f, minPortalDistance = .95f;
+    [Tooltip("Arrival-only portal height. The menu portal prefab and permanent portal are unchanged.")]
+    [Min(.5f)] public float arrivalPortalHeight = 2.4f;
+    [Min(0)] public float portalFloorClearance = .08f;
     public AudioSource collapseAudio;         // 3D at the temporary portal, SFX group
     public AudioClip collapseClip;
     public Mesh overlaySphere;
@@ -142,27 +148,50 @@ public sealed class IntroArrival : MonoBehaviour
         LocksActive = false;
     }
 
-    /// <summary>Centre straight ahead of the tracked gaze; distance shortened if the portal volume would hit geometry.</summary>
+    /// <summary>Floor-standing arrival portal; distance shortened if its full-sized volume would hit geometry.</summary>
     void PlacePortal(Transform eye, float floorY)
     {
+        // Resize this independent instance, not ScaleRoot (which the VFX owns for its collapse animation).
+        // Updating the measured dimensions also keeps clearance tests consistent with the larger effect.
+        float ratio = arrivalPortalHeight / Mathf.Max(.01f, portal.visualHeight);
+        portal.transform.localScale *= ratio;
+        portal.visualHeight *= ratio; portal.visualWidth *= ratio;
+        var half = new Vector3(portal.visualWidth * .5f, portal.visualHeight * .5f, .2f);
+        if (portalFloorAnchor)
+        {
+            var direction = Vector3.ProjectOnPlane(portalFloorAnchor.forward, Vector3.up).normalized;
+            var fixedRotation = Quaternion.LookRotation(direction, Vector3.up);
+            PortalPosition = portalFloorAnchor.position + Vector3.up * (portalFloorClearance + portal.visualHeight * .5f);
+            PortalObstacle = ObstacleAt(PortalPosition, half, fixedRotation);
+            PortalSpaceClear = PortalObstacle.Length == 0;
+            portal.transform.SetPositionAndRotation(PortalPosition, fixedRotation);
+            PortalHeadDistance = Vector3.ProjectOnPlane(PortalPosition - eye.position, Vector3.up).magnitude;
+            Debug.Log($"[IntroArrival] Door-anchored portal at {PortalPosition:F3}, height={portal.visualHeight:F2}, distance={PortalHeadDistance:F2}, clear={PortalSpaceClear} {PortalObstacle}.");
+            return;
+        }
+        // Compatibility for scenes without the authored door anchor. The shipped scene has one.
         var fwd = Vector3.ProjectOnPlane(eye.forward, Vector3.up);
         if (fwd.sqrMagnitude < .01f) fwd = Vector3.ProjectOnPlane(origin.transform.forward, Vector3.up);
         fwd.Normalize();
         var rot = Quaternion.LookRotation(fwd, Vector3.up); // +Z away from the player
-        var half = new Vector3(portal.visualWidth * .5f, portal.visualHeight * .5f, .2f);
         PortalSpaceClear = false;
         for (float d = portalDistance; d >= minPortalDistance - .001f; d -= .05f)
         {
-            var c = eye.position + fwd * d; c.y = Mathf.Max(eye.position.y, floorY + portal.visualHeight * .5f);
-            var hits = Physics.OverlapBox(c + Vector3.up * .05f, half - new Vector3(0, .05f, 0), rot, ~0, QueryTriggerInteraction.Ignore);
-            string blocker = "";
-            foreach (var h in hits) if (!h.transform.IsChildOf(origin.transform)) { blocker = h.name; break; }
+            var c = eye.position + fwd * d; c.y = floorY + portalFloorClearance + portal.visualHeight * .5f;
+            string blocker = ObstacleAt(c, half, rot);
             PortalPosition = c; PortalObstacle = blocker;
             if (blocker.Length == 0) { PortalSpaceClear = true; break; }
         }
         portal.transform.SetPositionAndRotation(PortalPosition, rot);
         PortalHeadDistance = Vector3.ProjectOnPlane(PortalPosition - eye.position, Vector3.up).magnitude;
         Debug.Log($"[IntroArrival] Temporary portal at {PortalPosition:F3} ({PortalHeadDistance:F2} m ahead), clear={PortalSpaceClear}{(PortalSpaceClear ? "" : " near " + PortalObstacle)}.");
+    }
+
+    string ObstacleAt(Vector3 center, Vector3 half, Quaternion rotation)
+    {
+        foreach (var hit in Physics.OverlapBox(center + Vector3.up * .05f, half - new Vector3(0, .05f, 0), rotation, ~0, QueryTriggerInteraction.Ignore))
+            if (!hit.transform.IsChildOf(origin.transform)) return hit.name;
+        return "";
     }
 
     IEnumerator Run()
@@ -191,7 +220,7 @@ public sealed class IntroArrival : MonoBehaviour
         }
         Debug.Log($"[IntroArrival] ARRIVED head={ArrivalHead:F3} origin={ArrivalOrigin:F3} yaw={ArrivalYaw:F1} capsuleClear={ArrivalSpaceClear}{(ArrivalSpaceClear ? "" : " blocked by " + ArrivalObstacle)}");
 
-        // Separate temporary portal straight ahead at gaze height, facing the player — placed and
+        // Separate full-height temporary portal straight ahead, facing the player — placed and
         // already open (Vefects Loop) while still black, so it is the first thing seen.
         PlacePortal(eye.transform, ArrivalOrigin.y);
         portal.gameObject.SetActive(true);

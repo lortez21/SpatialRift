@@ -1,0 +1,161 @@
+{
+    "created": "2026-10-05 04:17:24",
+    "entries": [
+        {
+            "group": "From_Stage1c_WallPilasters (original modules)",
+            "name": "Pf_Wall_Connect (27)",
+            "originalPath": "LabRoot/Room_Tomograph_Control (головоломка3)/RTC_Walls/Pf_Wall_Connect (27)",
+            "parentId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1836647402-0",
+            "objectId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1433714242435048-752353907",
+            "generatedFrom": "",
+            "sibling": 18,
+            "localPosition": {
+                "x": 5.39300012588501,
+                "y": 0.0,
+                "z": -0.2870001792907715
+            },
+            "localScale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "localRotation": {
+                "x": 0.0,
+                "y": 0.7071068286895752,
+                "z": 0.0,
+                "w": 0.7071068286895752
+            },
+            "active": true
+        },
+        {
+            "group": "From_Stage1c_WallPilasters (original modules)",
+            "name": "Pf_Wall_Connect (6)",
+            "originalPath": "LabRoot/Room_Tomograph_Control (головоломка3)/RTC_Walls/Pf_Wall_Connect (6)",
+            "parentId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1836647402-0",
+            "objectId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1433714242435048-1652902985",
+            "generatedFrom": "",
+            "sibling": 3,
+            "localPosition": {
+                "x": 5.392300128936768,
+                "y": 0.0,
+                "z": 1.841400146484375
+            },
+            "localScale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "localRotation": {
+                "x": 0.0,
+                "y": 0.7071068286895752,
+                "z": 0.0,
+                "w": 0.7071068286895752
+            },
+            "active": true
+        },
+        {
+            "group": "From_Stage1c_WallPilasters (original modules)",
+            "name": "Pf_Wall_Connect (28)",
+            "originalPath": "LabRoot/Room_Laboratory/RL_Walls/Pf_Wall_Connect (28)",
+            "parentId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-2057592903-0",
+            "objectId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1433714242435048-756645947",
+            "generatedFrom": "",
+            "sibling": 4,
+            "localPosition": {
+                "x": 4.673000335693359,
+                "y": 0.0,
+                "z": 0.8859996795654297
+            },
+            "localScale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "localRotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": -1.0
+            },
+            "active": true
+        },
+        {
+            "group": "From_Stage1c_WallPilasters (original modules)",
+            "name": "Pf_Wall_Connect (38)",
+            "originalPath": "LabRoot/Room_Laboratory/RL_Walls/Pf_Wall_Connect (38)",
+            "parentId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-2057592903-0",
+            "objectId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1433714242435048-1185727139",
+            "generatedFrom": "",
+            "sibling": 7,
+            "localPosition": {
+                "x": 6.802000999450684,
+                "y": 0.0,
+                "z": 0.8859992027282715
+            },
+            "localScale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "localRotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": -1.0
+            },
+            "active": true
+        },
+        {
+            "group": "From_Stage1b_VerticalBlockout",
+            "name": "CapsuleInstallation_Vertical_Blockout",
+            "originalPath": "LabRoot/Sector3_CapsuleSector (cycle 3 layout)/ContainmentRoom_Cycle3/CapsuleInstallation_Vertical_Blockout",
+            "parentId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1183031192-0",
+            "objectId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-543660025-0",
+            "generatedFrom": "",
+            "sibling": 0,
+            "localPosition": {
+                "x": 2.9000000953674318,
+                "y": 0.0,
+                "z": 7.780000686645508
+            },
+            "localScale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "localRotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": 1.0
+            },
+            "active": true
+        },
+        {
+            "group": "From_Stage1b_WindowV2",
+            "name": "ObservationWindow_Splayed (v2, replaces v1)",
+            "originalPath": "LabRoot/Sector3_CapsuleSector (cycle 3 layout)/ControlRoom_Cycle3/ObservationWindow_Splayed (v2, replaces v1)",
+            "parentId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1928940720-0",
+            "objectId": "GlobalObjectId_V1-2-c9ef08492d5b6c541991d6f648e8e9e6-1352006939-0",
+            "generatedFrom": "",
+            "sibling": 0,
+            "localPosition": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "localScale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "localRotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": 1.0
+            },
+            "active": true
+        }
+    ]
+}

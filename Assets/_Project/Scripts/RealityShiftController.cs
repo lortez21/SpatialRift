@@ -11,9 +11,9 @@ using Meta.XR.MRUtilityKit;
 
 [DisallowMultipleComponent]
 [DefaultExecutionOrder(50)]
-public sealed class RealityShiftController : MonoBehaviour
+public sealed partial class RealityShiftController : MonoBehaviour
 {
-    public enum RealityLayer { Laboratory, TransitionToReality, Reality, TransitionToLaboratory }
+    public enum RealityLayer { Laboratory, TransitionToReality, Reality, TransitionToLaboratory, ReturningHome, Home }
     public enum CalibrationStage { NotRequested, ShiftRequired, Anchors, BarrierOpen, Stabilizing, Calibrated, RingsUnlocked, BlueInserted }
     public XROrigin origin;
     public RingPuzzleController puzzle;
@@ -48,7 +48,7 @@ public sealed class RealityShiftController : MonoBehaviour
     public string Message { get; private set; }
     public Vector3 OriginShiftError { get; private set; }
     public float OriginAngleError { get; private set; }
-    public bool IsTransitioning => Layer==RealityLayer.TransitionToReality||Layer==RealityLayer.TransitionToLaboratory;
+    public bool IsTransitioning => Layer==RealityLayer.TransitionToReality||Layer==RealityLayer.TransitionToLaboratory||Layer==RealityLayer.ReturningHome;
     InputAction primary;
     LocomotionProvider[] locomotion;
     bool[] locomotionEnabled;
@@ -120,6 +120,8 @@ public sealed class RealityShiftController : MonoBehaviour
     }
     void Update()
     {
+        TryRestoreFinalLocomotion();
+        if (FinalReturnInProgress || RunCompleted) { HoldProgress=0; PublishPresentation(); return; }
         if(Layer==RealityLayer.Laboratory&&Stage==CalibrationStage.NotRequested)
         {
             Vector3 delta=eye.transform.position-puzzle.transform.position;delta.y=0;
@@ -144,6 +146,10 @@ public sealed class RealityShiftController : MonoBehaviour
     }
     bool TryShift()
     {
+        if (FinalReturnInProgress || RunCompleted) return false;
+        // Finale owns the portal presentation until the voluntary terminal transition.
+        if(portal && portal.Finale && (portal.Finale.IsRunning || portal.Finale.IsOpen))
+        {Deny("Портал активирован. Подойдите к проходу.");return false;}
         var startup=origin.GetComponent<QuestTrackingBootstrap>();
         if(startup&&!startup.CanInteract)return false;
         if(IsTransitioning)return false;
@@ -514,6 +520,7 @@ public sealed class RealityShiftController : MonoBehaviour
     {
         string text=Time.unscaledTime<messageUntil?transientMessage:Layer==RealityLayer.Reality?(LoadingRoom?"Поиск поверхностей комнаты…":ActivePhase!=null?ActivePhase.Feedback:network.Feedback):Stage==CalibrationStage.NotRequested?"Подойдите к томографу.":Stage==CalibrationStage.ShiftRequired?"Удерживайте X, чтобы выполнить фазовый сдвиг.":"";
         if(IsTransitioning)text="Фазовый сдвиг…";
+        if(FinalReturnInProgress || RunCompleted)text="";
         Message=text;
         if(publishedLayer!=Layer||publishedStage!=Stage||publishedUnavailable!=RoomUnavailable||publishedLoading!=LoadingRoom||publishedMessage!=Message)
         {

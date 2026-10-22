@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7f012bb1413a41c6b3e5f08f94a21341, type: 3}
+  m_Name: AudioSet
+  m_EditorClassIdentifier:
+  charge: {fileID: 8300000, guid: fabc60b40c891ca40b77c76c52288b15, type: 3}
+  opening: {fileID: 8300000, guid: 0ba6dc01bf588494f8c1ae7dbcfe692e, type: 3}
+  loop: {fileID: 8300000, guid: f98e4ce971e92024793bf4a6adf9a859, type: 3}
+  returnHome: {fileID: 8300000, guid: d75539d149095824a847741155b78a26, type: 3}

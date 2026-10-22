@@ -15,9 +15,9 @@ using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 /// </summary>
 [DefaultExecutionOrder(-19000)]
 [DisallowMultipleComponent]
-public sealed class MainMenuController : MonoBehaviour
+public sealed partial class MainMenuController : MonoBehaviour
 {
-    public enum MenuState { WaitingForTracking, Appearing, Main, Settings, Transition, Starting }
+    public enum MenuState { WaitingForTracking, Appearing, Main, Settings, Transition, Starting, Results }
 
     [Header("Existing rig (this scene's only XR Origin)")]
     public XROrigin origin;
@@ -71,10 +71,15 @@ public sealed class MainMenuController : MonoBehaviour
     void Awake()
     {
         if (!origin) origin = FindFirstObjectByType<XROrigin>();
+        if (!origin || !origin.Camera)
+        {
+            Debug.LogWarning("[MainMenu] Layout-only scene: preview/edit the Canvas here; run the game from MainMenu_MR or Maingame_MR.");
+            enabled = false; return;
+        }
         if (!bootstrap && origin) bootstrap = origin.GetComponent<QuestTrackingBootstrap>();
         eye = origin ? origin.Camera : Camera.main;
         if (!arCamera && eye) arCamera = eye.GetComponent<ARCameraManager>();
-        if (arCamera) arCamera.enabled = false; // passthrough only once the tracked view is revealed
+        if (arCamera && !results) arCamera.enabled = false; // final-home keeps the existing passthrough uninterrupted
         cameraData = eye ? eye.GetComponent<UniversalAdditionalCameraData>() : null;
         locomotion = origin ? origin.GetComponentsInChildren<LocomotionProvider>(true) : new LocomotionProvider[0];
         if (menuAnchor) menuAnchor.gameObject.SetActive(false);
@@ -103,6 +108,7 @@ public sealed class MainMenuController : MonoBehaviour
         musicSlider.SetValueWithoutNotify(SpatialRiftAudioSettings.Music);
         UpdateFill(sfxFill, sfxSlider.value); UpdateFill(musicFill, musicSlider.value);
         SpatialRiftAudioSettings.Apply(mixer);
+        if (results) { yield return ShowFinalResults(); yield break; }
         SetGroup(canvasGroup, 0, false); SetGroup(mainPanel, 1, true); SetGroup(settingsPanel, 0, false);
         settingsPanel.gameObject.SetActive(false);
 
@@ -184,12 +190,18 @@ public sealed class MainMenuController : MonoBehaviour
     {
         StartPressCount++;
         if (Busy || State != MenuState.Main) return; // double-START / cross-button protection
+        BeginRun();
+    }
+
+    void BeginRun()
+    {
         State = MenuState.Starting;
         StartAccepted++;
         PlayClick();
         SpatialRiftAudioSettings.Save();
         // Block every button; START keeps its pressed sprite (its disabled state), the others stay idle.
         startButton.interactable = false;
+        if (results) { results.replayButton.interactable = false; results.menuButton.interactable = false; }
         canvasGroup.blocksRaycasts = false; canvasGroup.interactable = false;
         intro.Begin(this);
     }

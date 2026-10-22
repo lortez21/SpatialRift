@@ -58,6 +58,7 @@ public sealed class MainMenuQADriver : MonoBehaviour
     public static MainMenuQADriver Launch(string label, bool first, bool seam)
     {
         if (!Application.isPlaying) throw new InvalidOperationException("Play Mode required");
+        if (!first) RequireCurrentPairBaseline();
         var go = new GameObject("EditorOnly_MainMenuQA") { hideFlags = HideFlags.DontSave };
         DontDestroyOnLoad(go);
         var d = go.AddComponent<MainMenuQADriver>(); d.runLabel = label; d.firstRun = first; d.waitForLoopSeam = seam;
@@ -69,7 +70,19 @@ public sealed class MainMenuQADriver : MonoBehaviour
     const string ArmKey = "SR_MenuQA_Arm";
     const string PairFirstLabelKey = "SR_MenuQA_PairFirstLabel";
     /// <summary>Arms a run that starts automatically at the very beginning of the next Play session.</summary>
-    public static void Arm(string args) => UnityEditor.SessionState.SetString(ArmKey, args);
+    public static void Arm(string args)
+    {
+        var p = args.Split('|');
+        if (p.Length > 1 && p[1].Trim() != "1") RequireCurrentPairBaseline();
+        UnityEditor.SessionState.SetString(ArmKey, args);
+    }
+    static void RequireCurrentPairBaseline()
+    {
+        string expected = UnityEditor.SessionState.GetString(PairFirstLabelKey, "");
+        var saved = File.Exists(StatePath) ? File.ReadAllText(StatePath).Split('|') : Array.Empty<string>();
+        if (string.IsNullOrEmpty(expected) || saved.Length < 3 || saved[0] != expected)
+            throw new InvalidOperationException("Persistence QA requires a completed first run in this Editor session, then Stop → Play. An old report is not a baseline.");
+    }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void AutoLaunch()
     {
@@ -234,6 +247,7 @@ public sealed class MainMenuQADriver : MonoBehaviour
     /// <summary>Grab the handle exactly at its centre (no grab offset), drag along the slider, settle, release.</summary>
     IEnumerator Drag(Slider s, float to)
     {
+        var authoredOffset = s.handleRect.anchoredPosition;
         var grab = Center(s.handleRect);
         Aim(grab); yield return Settle(grab, .004f, 2f); yield return Wait(.1f);
         hand.TryGetCurrentUIRaycastResult(out var rr0);
@@ -246,10 +260,41 @@ public sealed class MainMenuQADriver : MonoBehaviour
         while (Time.realtimeSinceStartup < until && Mathf.Abs(s.value - to) > .005f) yield return null; // stabilized ray converges
         yield return Wait(.1f);
         yield return Press(false);
-        var hp = s.handleRect.position; var fp = SliderPoint(s, s.value);
-        Note($"{s.name}: value {s.value:F3} (target {to:F2}), handle centre vs value point {(hp - fp).magnitude * 1000:F1} mm");
+        var area = (RectTransform)s.handleRect.parent;
+        var expected = SliderPoint(s, s.normalizedValue) + area.TransformVector(authoredOffset);
+        Check(Vector2.Distance(s.handleRect.anchoredPosition, authoredOffset) < .01f
+            && Vector3.Distance(Center(s.handleRect), expected) < .0001f,
+            s.name + ": handle follows value without changing the authored artwork offset");
+        CheckSliderArtwork(s);
         Aim(eye.transform.position + eye.transform.forward * 3 + Vector3.up * 2); // look away
         yield return Wait(.15f);
+    }
+    // These sprites contain asymmetric transparent margins. Their visible centres are not their
+    // RectTransform centres: fill strip y≈277/664, handle ring centre≈(197,184)/384x352.
+    // Keep this independent of handle layout offsets so a real visual displacement still fails.
+    static Vector3 ArtworkPoint(Image image, Vector2 uv)
+    {
+        var r = image.rectTransform.rect;
+        if (image.preserveAspect && image.sprite)
+        {
+            float aspect = image.sprite.rect.width / image.sprite.rect.height;
+            var size = r.size;
+            if (size.x / size.y > aspect) size.x = size.y * aspect;
+            else size.y = size.x / aspect;
+            r = new Rect(r.center - size * .5f, size);
+        }
+        return image.rectTransform.TransformPoint(new Vector3(
+            Mathf.Lerp(r.xMin, r.xMax, uv.x), Mathf.Lerp(r.yMin, r.yMax, uv.y), 0));
+    }
+    void CheckSliderArtwork(Slider s)
+    {
+        var fill = s == menu.sfxSlider ? menu.sfxFill : menu.musicFill;
+        var handle = s.targetGraphic as Image;
+        var end = ArtworkPoint(fill, new Vector2(
+            Mathf.Lerp(menu.fillVisibleRange.x, menu.fillVisibleRange.y, s.normalizedValue), 1 - 277f / 664));
+        var ring = ArtworkPoint(handle, new Vector2(197f / 384, 1 - 184f / 352));
+        float distance = Vector3.Distance(end, ring);
+        Check(distance < .005f, $"{s.name}: visible ring aligned with the painted fill endpoint ({distance * 1000:F2} mm, tolerance 5 mm)");
     }
     float MixerDb(string p) { menu.mixer.GetFloat(p, out var v); return v; }
 
@@ -435,7 +480,6 @@ public sealed class MainMenuQADriver : MonoBehaviour
         Check(Mathf.Abs(menu.sfxSlider.value - sfxTarget) < .03f, $"SOUND EFFECTS slider dragged by ray + Trigger to {menu.sfxSlider.value:F3} (target {sfxTarget:F2})");
         Check(Mathf.Abs(MixerDb("SFXVolume") - SpatialRiftAudioSettings.ToDecibels(menu.sfxSlider.value)) < .05f, $"SFX group follows immediately ({MixerDb("SFXVolume"):F1} dB)");
         Check(Mathf.Abs(menu.sfxFill.fillAmount - Mathf.Lerp(menu.fillVisibleRange.x, menu.fillVisibleRange.y, menu.sfxSlider.value)) < .002f, "Slider_Fill matches the SOUND EFFECTS value");
-        Check((menu.sfxSlider.handleRect.position - SliderPoint(menu.sfxSlider, menu.sfxSlider.value)).magnitude < .002f, "handle sits on the value position");
         yield return Drag(menu.musicSlider, musicTarget);
         Check(Mathf.Abs(menu.musicSlider.value - musicTarget) < .03f, $"MUSIC slider dragged by ray + Trigger to {menu.musicSlider.value:F3} (target {musicTarget:F2})");
         Check(Mathf.Abs(MixerDb("MusicVolume") - SpatialRiftAudioSettings.ToDecibels(menu.musicSlider.value)) < .05f, $"Music group follows immediately ({MixerDb("MusicVolume"):F1} dB)");
@@ -566,7 +610,7 @@ public sealed class MainMenuQADriver : MonoBehaviour
         var boot = arrival.bootstrap;
         var headXZ = new Vector2(arrival.ArrivalHead.x, arrival.ArrivalHead.z); var spawnXZ = new Vector2(boot.spawnFloor.x, boot.spawnFloor.z);
         Note($"arrival head={arrival.ArrivalHead:F3} origin={arrival.ArrivalOrigin:F3} yaw={arrival.ArrivalYaw:F1} bootstrap.spawnFloor={boot.spawnFloor:F3} startupForward={(boot.startupForward ? boot.startupForward.name : "?")} clear={arrival.ArrivalSpaceClear} {arrival.ArrivalObstacle}");
-        Check(boot.startupForward && boot.startupForward.name == "QuestStartupForward" && (spawnXZ - new Vector2(-.577f, -21.684f)).magnitude < .01f && Mathf.Abs(boot.floorHeightCorrection - .18f) < .0001f, "existing startup (QuestStartupForward, spawnFloor at the entrance, +0.18 m) used unchanged");
+        Check(boot.startupForward && boot.startupForward.name == "QuestStartupForward" && (spawnXZ - new Vector2(-.577f, -21.684f)).magnitude < .01f && Mathf.Abs(boot.floorHeightCorrection - .18f) < .0001f, "existing spawn and +0.18 m correction preserved; QuestStartupForward now faces the closed-door portal");
         Check((headXZ - spawnXZ).magnitude < .05f, "player arrives at the original entrance start");
         Check(Mathf.Abs(arrival.ArrivalOrigin.y - boot.spawnFloor.y) < .01f, "XR Origin base on the entrance floor");
         Check(arrival.AlignmentMoves == 0, "Editor: no XR Origin move at all (bootstrap aligns once on Quest under its own black view)");
@@ -579,9 +623,11 @@ public sealed class MainMenuQADriver : MonoBehaviour
         Check(Vector3.Distance(tp.transform.position, portalSystem.position) > 10f, $"temporary portal far from the permanent frame ({Vector3.Distance(tp.transform.position, portalSystem.position):F1} m)");
         yield return Until(() => arrival.Current >= IntroArrival.Phase.Holding, 5, "fade in from black");
         var toPortal = tp.transform.position - eye.transform.position;
+        Check(arrival.portalFloorAnchor && Vector3.Distance(tp.transform.position, arrival.portalFloorAnchor.position + Vector3.up * (arrival.portalFloorClearance + tp.visualHeight * .5f)) < .001f, "arrival portal uses the fixed closed-door anchor");
         Check(tp.gameObject.activeInHierarchy && tp.Current == IntroPortalVFX.Phase.Open && Vector3.Angle(Vector3.ProjectOnPlane(toPortal, Vector3.up), Vector3.ProjectOnPlane(eye.transform.forward, Vector3.up)) < 5f, "the separate temporary portal stands straight ahead");
         Check(Vector3.Angle(tp.transform.forward, Vector3.ProjectOnPlane(toPortal, Vector3.up)) < 5f, "temporary portal faces the player");
-        Check(Mathf.Abs(tp.transform.position.y - eye.transform.position.y) < .05f, "temporary portal centre is at gaze height, not below the hands");
+        Check(Mathf.Abs(tp.visualHeight - 2.4f) < .001f && tp.visualWidth > 1.6f, "arrival-only portal has a full-height 2.4 m silhouette");
+        Check(Mathf.Abs(tp.transform.position.y - tp.visualHeight * .5f - arrival.ArrivalOrigin.y - arrival.portalFloorClearance) < .01f, "temporary portal lower edge stays near the floor rather than floating at gaze height");
         foreach (var h in new[] { "Left Controller", "Right Controller" })
         {
             var ht = origin.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name == h);

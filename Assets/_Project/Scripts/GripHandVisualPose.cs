@@ -19,6 +19,8 @@ public sealed class GripHandVisualPose : MonoBehaviour
     Renderer[] visuals;
     bool[] visibleBeforeTrackingLoss;
     bool hiddenForTracking;
+    Vector3 palmInVisual;
+    bool palmCached;
 #if UNITY_EDITOR
     bool simulatedAimPose;
     // XRInteractionSimulator uses deviceRotation as an aim frame (+Z forward),
@@ -45,7 +47,52 @@ public sealed class GripHandVisualPose : MonoBehaviour
     void OnEnable()
     {
         visuals = GetComponentsInChildren<Renderer>(true);
+        CachePalm();
         Application.onBeforeRender += BeforeRender;
+    }
+
+    // Read the same grip sample as the visible hand, not the controller's pointer/aim pose.
+    // Cache a point inside the palm between the wrist and the index/pinky knuckles.
+    void CachePalm()
+    {
+        if (palmCached) return;
+        string side = hand == XRNode.LeftHand ? "l" : "r";
+        Transform wrist = null, index = null, pinky = null;
+        foreach (var bone in GetComponentsInChildren<Transform>(true))
+        {
+            if (bone.name == "hands:b_" + side + "_hand") wrist = bone;
+            if (bone.name == "hands:b_" + side + "_index1") index = bone;
+            if (bone.name == "hands:b_" + side + "_pinky1") pinky = bone;
+        }
+        if (!wrist || !index || !pinky) return;
+        palmInVisual = transform.InverseTransformPoint(Vector3.Lerp(wrist.position, (index.position + pinky.position) * .5f, .65f));
+        palmCached = true;
+    }
+
+    public bool TryGetPalmPose(out Pose pose)
+    {
+        pose = default;
+        if (!isActiveAndEnabled || !configured || !origin || !origin.CameraFloorOffsetObject) return false;
+        CachePalm();
+        if (!palmCached || !ReadGrip(out var position, out var rotation)) return false;
+        var visualRotation = rotation;
+#if UNITY_EDITOR
+        if (simulatedAimPose) visualRotation *= SimulatorAimToGrip;
+#endif
+        pose = PalmPose(position, rotation, visualRotation);
+        return true;
+    }
+
+    Pose PalmPose(Vector3 rawPosition, Quaternion rawRotation, Quaternion visualRotation)
+    {
+        var space = origin.CameraFloorOffsetObject.transform;
+        var modelOffset = visualRotation * authoredLocalRotation * Vector3.Scale(palmInVisual, authoredLocalScale);
+        // Put the crystal in the grasp space on the inner side of the palm, not through the wrist.
+        // OpenXR grip +X points inward for the left hand and outward for the right hand.
+        var graspOffset = visualRotation * new Vector3(hand == XRNode.LeftHand ? .05f : -.05f, 0, 0);
+        var position = space.TransformPoint(rawPosition + rawRotation * authoredLocalPosition + modelOffset + graspOffset);
+        // The shard's long +Y axis follows grip +Z (towards the thumb).
+        return new Pose(position, space.rotation * visualRotation * Quaternion.Euler(90f, 0f, 0f));
     }
 
     void LateUpdate() => UpdateGripVisual();

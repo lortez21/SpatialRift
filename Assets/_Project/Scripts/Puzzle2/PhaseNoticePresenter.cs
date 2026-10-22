@@ -70,8 +70,13 @@ public sealed class PhaseNoticePresenter : MonoBehaviour
         if (!root || !root.gameObject.activeSelf) return;
         float age = Time.unscaledTime - shownAt;
         float fade = Mathf.Clamp01(age / .12f) * Mathf.Clamp01((showSeconds - age) / .35f);
-        PhaseVisuals.Tint(plate, block, new Color(.02f, .01f, .035f, .9f), fade, 1 - fade);
-        PhaseGlyphs.Tint(edge, block, color * (.6f * fade));
+        // The shared notice keeps its original purple theme outside the red task. Never mutate the
+        // serialized purple materials: the active red phase supplies only a per-renderer presentation tint.
+        bool redPhase = reality && reality.ActivePhase is RedCycleDirector;
+        var accent = redPhase ? reality.ActivePhase.PhaseColor : color;
+        var background = redPhase ? new Color(.035f, .009f, .014f, .94f) : new Color(.02f, .01f, .035f, .9f);
+        PhaseVisuals.Tint(plate, block, background, fade, 1 - fade);
+        PhaseGlyphs.Tint(edge, block, accent * (.6f * fade));
         label.alpha = fade;
         if (age >= showSeconds) root.gameObject.SetActive(false);
     }

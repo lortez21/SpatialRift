@@ -276,8 +276,10 @@ public sealed class GeneratorPuzzleController : MonoBehaviour, IRealityPhase
     public bool ShiftBlocked => Current == Stage.Charging || Current == Stage.Materializing || Current == Stage.Delivering
         || (shard && shard.CriticalActive) || (portal && portal.PurpleRegistered && !portal.PurpleSettled);
     public bool Ready => traces && traces.Spawned;
-    public bool CanReturn => traces && traces.Complete;
-    public string ReturnBlockedReason => "Сначала восстановите все три участка фазового маршрута.";
+    public bool CanReturn => traces && traces.ReturnReady;
+    public string ReturnBlockedReason => traces && traces.Complete
+        ? "Маршрут стабилизируется… Подождите появления подсказки возврата."
+        : "Сначала восстановите все три участка фазового маршрута.";
     public string Feedback => traces ? traces.Feedback : "";
     public void BeginReality(Transform eye) { if (beam) beam.Hide(); }
     public bool PlaceInRoom(MRUKRoom room, Transform eye)

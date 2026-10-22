@@ -15,11 +15,12 @@ public partial class PortalProgressController : MonoBehaviour
     private Coroutine reaction;
     private bool settled;
     public int Count => ((registeredMask & 1) != 0 ? 1 : 0) + ((registeredMask & 2) != 0 ? 1 : 0) + ((registeredMask & 4) != 0 ? 1 : 0);
-    public bool CanActivate => Count == 3 && !IsActive;
+    public bool CanActivate => Finale && Finale.CanBegin;
     public bool IsActive { get; private set; }
     public bool IsSettled => settled;
     public bool CrackVisible => blueCrackObject && blueCrackObject.activeSelf;
-    public bool ActivePortalVisible => activePortal && activePortal.activeSelf;
+    public bool ActivePortalVisible => (Finale && Finale.AssetPresenter != null && Finale.AssetPresenter.IsVisible)
+        || (activePortal && activePortal.activeInHierarchy);
     public event System.Action<int> ProgressChanged;
     [Header("Blue Shard")]
     [SerializeField] private GameObject blueCrackObject;
@@ -98,6 +99,7 @@ public partial class PortalProgressController : MonoBehaviour
 
         if (blueCrackObject != null)
             blueCrackObject.SetActive(false);
+        PrepareFinale();
     }
 
     private void PrepareCrack()
@@ -202,11 +204,7 @@ public partial class PortalProgressController : MonoBehaviour
     // Separate explicit player action; registration never opens the final portal.
     public bool TryActivatePortal()
     {
-        if (!CanActivate || !activePortal) return false;
-        IsActive = true;
-        activePortal.SetActive(true);
-        if (inactivePortal) inactivePortal.SetActive(false);
-        return true;
+        return Finale && Finale.TryBegin();
     }
 
     private IEnumerator PlayBlueShardReaction()

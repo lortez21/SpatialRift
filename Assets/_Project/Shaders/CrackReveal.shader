@@ -19,6 +19,12 @@ Shader "SpatialRift/CrackReveal"
         _UseSpatialReveal ("World-space growth", Float) = 0
         _OriginWorld ("Socket origin", Vector) = (0,0,0,0)
         _RevealSpan ("Growth distance", Float) = 2.1
+        [HideInInspector] _FinalePull ("Finale contraction", Float) = 0
+        [HideInInspector] _FinaleClock ("Finale clock", Float) = 0
+        [HideInInspector] _FinalePhase ("Finale channel", Float) = 0
+        [HideInInspector] _FinaleCenter ("Finale world centre", Vector) = (0,0,0,0)
+        [HideInInspector] _FinaleRight ("Finale portal right", Vector) = (1,0,0,0)
+        [HideInInspector] _FinaleUp ("Finale portal up", Vector) = (0,1,0,0)
     }
 
     SubShader
@@ -83,7 +89,41 @@ Shader "SpatialRift/CrackReveal"
                 float _UseSpatialReveal;
                 float4 _OriginWorld;
                 float _RevealSpan;
+                float _FinalePull, _FinaleClock, _FinalePhase;
+                float4 _FinaleCenter, _FinaleRight, _FinaleUp;
             CBUFFER_END
+
+            // Finale-only presentation. At zero the original delivery shader is unchanged.
+            // Do not compress Y: these are still the authored full-height branched cracks.
+            float3 FinalePosition(float3 originalWS)
+            {
+                float pull = saturate(_FinalePull);
+                float3 offset = originalWS - _FinaleCenter.xyz;
+                float x = dot(offset, _FinaleRight.xyz);
+                float y = dot(offset, _FinaleUp.xyz);
+                float channel = _FinalePhase * 2.094395;
+                float sway = sin(y * 3.1 + _FinaleClock * 1.35 + channel) * 0.018;
+                return originalWS + _FinaleRight.xyz * pull * (-0.60 * x + sway);
+            }
+
+            float2 FinaleUV(float2 uv)
+            {
+                float pull = saturate(_FinalePull);
+                // Taper the braid at all four borders so no texture edge is stretched.
+                float ends = sin(saturate(uv.y) * 3.141593);
+                float sides = smoothstep(0.0, 0.12, uv.x) * (1.0 - smoothstep(0.88, 1.0, uv.x));
+                uv.x += pull * 0.012 * ends * ends * sides
+                    * sin(uv.y * 13.5 - _FinaleClock * 1.7 + _FinalePhase * 2.094395);
+                return uv;
+            }
+
+            float FinaleEnergy(float3 originalWS)
+            {
+                float y = dot(originalWS - _FinaleCenter.xyz, _FinaleUp.xyz);
+                float wave = 0.5 + 0.5 * cos(y * 4.6 - _FinaleClock * 2.1 + _FinalePhase * 2.094395);
+                // Broad travelling envelopes, not rapid full-screen flashes.
+                return 1.0 + saturate(_FinalePull) * (0.22 + 0.62 * pow(wave, 6.0));
+            }
 
             float RandomValue(float2 position)
             {
@@ -146,6 +186,8 @@ Shader "SpatialRift/CrackReveal"
 
                 output.uv = input.uv;
                 output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                if (_FinalePull > 0.00001)
+                    output.positionHCS = TransformWorldToHClip(FinalePosition(output.positionWS));
                 output.color = input.color;
 
                 return output;
@@ -154,11 +196,13 @@ Shader "SpatialRift/CrackReveal"
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                float2 sampleUV = input.uv;
+                if (_FinalePull > 0.00001) sampleUV = FinaleUV(sampleUV);
                 half4 textureColor =
                     SAMPLE_TEXTURE2D(
                         _MainTex,
                         sampler_MainTex,
-                        input.uv);
+                        sampleUV);
 
                 float brightness =
                     max(
@@ -215,6 +259,8 @@ Shader "SpatialRift/CrackReveal"
                 // и яркой энергетической кромкой.
                 finalColor.rgb =
                     crackColor * combinedTint.rgb;
+                if (_FinalePull > 0.00001)
+                    finalColor.rgb *= FinaleEnergy(input.positionWS);
 
                 finalColor.a =
                     textureColor.a *

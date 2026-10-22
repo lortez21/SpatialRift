@@ -22,6 +22,7 @@ public partial class PortalProgressController
     {
         if (id == ShardId.Blue) { SetBlueArrivalCue(amount); return; }
         if (id == ShardId.Purple && purpleReaction && !PurpleRegistered) purpleReaction.SetArrivalCue(amount);
+        if (id == ShardId.Red) SetRedArrivalCue(amount);
     }
 
     bool LaterShardAllowed(int bit) => (armedMask & bit) != 0 && (registeredMask & (bit >> 1)) != 0;
@@ -29,5 +30,6 @@ public partial class PortalProgressController
     void PlayLaterShardReaction(ShardId id)
     {
         if (id == ShardId.Purple && purpleReaction) purpleReaction.Play(framePulse);
+        if (id == ShardId.Red) PlayRedReaction();
     }
 }
