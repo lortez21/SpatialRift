@@ -140217,7 +140217,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7cd5d90fbbf5a0e49aac0a7a366964b6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ShardPalmGrabTransformer
-  m_PermittedDisplacementAxes: 7
+  m_PermittedDisplacementAxes: -1
   m_ConstrainedAxisDisplacementMode: 1
   m_TwoHandedRotationMode: 1
   m_AllowOneHandedScaling: 1
